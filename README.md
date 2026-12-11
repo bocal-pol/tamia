@@ -85,6 +85,15 @@ The last argument is the language: `fr`, `en` or `es`.
 
 The code and its comments are in French. Issues and pull requests are welcome in French or in English.
 
+## Code signing policy
+
+Tamia is not signed yet. This project applies to [SignPath Foundation](https://signpath.org) for free code signing, open to maintained open-source projects.
+
+- **Team.** [bocal-pol](https://github.com/bocal-pol) is the only maintainer, author and approver of this project. No other person has commit or signing rights.
+- **Privacy.** See the [Privacy](#privacy) section above. Tamia sends no information to any system of its own. It only sends your iCal address (to fetch your calendar) and, if you set a city, its name and coordinates (to Open-Meteo, for the weather), each only when you ask for it or on a scheduled refresh you started.
+
+Once SignPath Foundation approves this project, signed builds will carry this line: *Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)*.
+
 ## License
 
 [MIT](LICENSE)
