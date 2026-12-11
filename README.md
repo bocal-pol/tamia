@@ -9,8 +9,10 @@ Tamia is one file of C#. It has no installer and no dependency to download.
 - **Music.** Shows the track that plays in the Spotify desktop app. It has previous, play/pause and next buttons.
 - **Calendar.** Shows the next event from your Google Calendar. It reads the calendar through its secret iCal address.
 - **Buddy.** The buddy talks when a new track starts, when an event is close, and once a day with a summary. Click the buddy to hear everything it knows.
+- **Weather.** Shows the weather of the city you choose, with a 3-day forecast. The weather also appears as a faint picture in the background of the bubble. You can turn the background off in the menu. The weather is not a default module.
+- **Pomodoro timer.** 25 minutes of work, 5 minutes of break, and a 15-minute break after four sessions. The remaining time shows next to the header while the timer runs. The buddy tells you when a phase ends.
 - **Carousel.** Move the mouse over the widget to open it. It shows one module at a time. Use the arrows, the dots or the mouse wheel to change module.
-- **Default module.** Choose the module that stays visible all the time: music or calendar.
+- **Default module.** Choose the module that stays visible all the time: music or calendar. Weather and timer are carousel pages only.
 - **Three languages.** French, English and Spanish. Change the language from the right-click menu.
 - **Nine buddies.** Chipmunk, potato, great tit, vole, antbird (alapi), fox, Brussels Griffon, alien and Viking.
 - **Placement.** Put the widget in a screen corner, in the taskbar, or drag it anywhere.
@@ -29,7 +31,7 @@ Windows includes the C# compiler. You do not need Visual Studio.
 Open PowerShell in the folder of `WidgetBureau.cs` and run:
 
 ```powershell
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /optimize /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /out:WidgetBureau.exe WidgetBureau.cs
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /optimize /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.Web.Extensions.dll /out:WidgetBureau.exe WidgetBureau.cs
 ```
 
 Then start `WidgetBureau.exe`. Only one copy can run at a time.
@@ -65,7 +67,7 @@ Do not share this address. Anyone who has it can read your whole calendar.
 - The calendar address is stored encrypted on your computer. Only your Windows account can read it. It is never part of the source code.
 - Tamia reads the current track from the title of the Spotify window. It does not use the Spotify API and does not need your Spotify login.
 - Settings are stored in `%APPDATA%\WidgetBureau`. The calendar address is stored in `%APPDATA%\WidgetAgenda`.
-- The only network request Tamia makes is the download of your iCal address. The "open Google Calendar" link opens your browser.
+- Tamia makes two kinds of network request. It downloads your iCal address. If you choose a city, it asks Open-Meteo (a free service, no account) for the weather. The city name goes to Open-Meteo when you search. Then the coordinates of the city go to Open-Meteo for each update. The "open Google Calendar" link opens your browser.
 
 ## Test the rendering
 
