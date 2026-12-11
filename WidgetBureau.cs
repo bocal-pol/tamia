@@ -6,7 +6,7 @@
 // tibias apparaissent d'eux-mêmes à l'heure d'un exercice (et forment une page du carrousel s'ils sont activés).
 //
 // Compilation, dans PowerShell, depuis le dossier de ce fichier (csc.exe est fourni avec Windows) :
-//   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /optimize /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /out:WidgetBureau.exe WidgetBureau.cs
+//   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /optimize /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.Web.Extensions.dll /out:WidgetBureau.exe WidgetBureau.cs
 //
 // Réglages : clic droit sur le widget ou sur son icône près de l'horloge.
 // Données locales : %APPDATA%\WidgetBureau (réglages, journal des rappels tibias)
@@ -26,6 +26,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -34,6 +35,7 @@ static class Programme
     [STAThread]
     static void Main(string[] args)
     {
+        if (args.Length >= 2 && args[0] == "--buddies") { Capture.Planche(args[1]); return; }
         if (args.Length >= 2 && args[0] == "--capture") { Capture.Executer(args[1], args.Length > 2 ? args[2] : ""); return; }
         bool premiereInstance;
         using (Mutex mutex = new Mutex(true, @"Local\WidgetBureau", out premiereInstance))
@@ -52,6 +54,34 @@ static class Programme
 // sans lancer le vrai widget ni écrire dans les réglages.
 static class Capture
 {
+    // WidgetBureau.exe --buddies <dossier> : une planche par thème, un buddy par ligne, une expression par colonne.
+    public static void Planche(string dossier)
+    {
+        Natif.SetProcessDPIAware();
+        Directory.CreateDirectory(dossier);
+        Expression[] exs = { Expression.Repos, Expression.Parle, Expression.Musique, Expression.Dort, Expression.Alerte };
+        int n = Dessin.Cles.Length, cell = 130;
+        foreach (bool clair in new bool[] { false, true })
+            using (Bitmap image = new Bitmap(cell * exs.Length, cell * n))
+            {
+                using (Graphics g = Graphics.FromImage(image))
+                {
+                    g.Clear(clair ? ColorTranslator.FromHtml("#FBFBFB") : ColorTranslator.FromHtml("#1B1B1B"));
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                    for (int i = 0; i < n; i++)
+                        for (int e = 0; e < exs.Length; e++)
+                        {
+                            Dessin.Espece = i;
+                            Dessin.Buddy(g, new RectangleF(e * cell + 17, i * cell + 17, 96, 96), exs[e], 0.7, ColorTranslator.FromHtml("#0078D4"), exs[e] == Expression.Musique, 2.0);
+                        }
+                }
+                image.Save(Path.Combine(dossier, "buddies-" + (clair ? "clair" : "sombre") + ".png"), ImageFormat.Png);
+            }
+        Environment.Exit(0);
+    }
+
     public static void Executer(string dossier, string langue)
     {
         Lang.Choisir(langue == "en" ? 1 : langue == "es" ? 2 : 0); // WidgetBureau.exe --capture <dossier> [fr|en|es]
@@ -82,7 +112,13 @@ static class Capture
             s.Evenements.Add(new Evenement { Titre = "Dentiste", Agenda = "Perso", Couleur = s.Couleur, Debut = n.Date.AddDays(1).AddHours(9), Fin = n.Date.AddDays(1).AddHours(10) });
             a.Agendas.Add(s); a.MiseAJour = n; a.JourCharge = n.Date;
             Tibias t = new Tibias(r);
-            Widget w = new Widget(echelle, r, m, a, t);
+            EtatMeteo me = new EtatMeteo();
+            me.Ville = "Bruxelles"; me.Temp = 14.4; me.Vent = 18; me.Code = 61; me.Jour = true; me.MiseAJour = DateTime.Now;
+            me.Previsions.Add(new Prevision { Jour = n.Date, Code = 61, Min = 9, Max = 15 });
+            me.Previsions.Add(new Prevision { Jour = n.Date.AddDays(1), Code = 2, Min = 7, Max = 16 });
+            me.Previsions.Add(new Prevision { Jour = n.Date.AddDays(2), Code = 71, Min = -1, Max = 3 });
+            Minuteur mn = new Minuteur();
+            Widget w = new Widget(echelle, r, m, a, t, me, mn);
             w.AppliquerTheme(clair ? Palette.Claire : Palette.Sombre, ColorTranslator.FromHtml("#0078D4"));
             string suf = clair ? "clair" : "sombre";
             Color fond = clair ? ColorTranslator.FromHtml("#DCE6F1") : ColorTranslator.FromHtml("#1B1B1B");
@@ -113,7 +149,7 @@ static class Capture
             Reglages rb = Reglages.Charger();
             rb.LectureSeule = true;
             rb.Definir("Barre", true); rb.Definir("Coin", "Libre"); rb.Definir("X", 120); rb.Definir("Tib.Muet", true);
-            Widget wb = new Widget(echelle, rb, m, a, new Tibias(rb));
+            Widget wb = new Widget(echelle, rb, m, a, new Tibias(rb), me, mn);
             wb.AppliquerTheme(clair ? Palette.Claire : Palette.Sombre, ColorTranslator.FromHtml("#0078D4"));
             wb.Simuler(false); wb.Capturer(Path.Combine(dossier, suf + "-8-barre-repos.png"), fond);
             wb.parole.Forcer("Tu écoutes Bohemian Rhapsody, de Queen.", 99999); wb.Simuler(false);
@@ -464,12 +500,126 @@ static class Dessin
     }
 
     // Le buddy : un visage de tamia presque carré, oreilles comprises, sans fond. Sa silhouette sert de forme à la fenêtre.
-    // Le buddy choisi : 0 tamia, 1 patate, 2 mésange charbonnière. Réglage « Buddy.Espece ».
+    // Le buddy choisi : 0 tamia, 1 patate, 2 mésange charbonnière, puis les personnages (voir Cles). Réglage « Buddy.Espece ».
     public static int Espece;
+
+    // ---------- Buddy personnalisé : une image PNG importée par l'utilisateur ----------
+    public const int IndexPerso = 9;        // numéro de « Espece » du buddy importé (les neuf autres suivent Cles)
+    public static Bitmap ImagePerso;   // null tant qu'aucune image n'est importée
+    const int CotePerso = 256, TaillePersoMax = 8 * 1024 * 1024;
+    public static readonly string FichierPerso = Path.Combine(Dossiers.Bureau, Path.Combine("buddies", "perso.png"));
+
+    // Charge l'image déjà importée. Renvoie false s'il n'y en a pas ou si elle est illisible.
+    public static bool ChargerPerso()
+    {
+        try
+        {
+            if (!File.Exists(FichierPerso)) return false;
+            byte[] octets = File.ReadAllBytes(FichierPerso);   // lue en mémoire : le fichier ne reste pas verrouillé
+            using (MemoryStream flux = new MemoryStream(octets))
+            using (Image brute = Image.FromStream(flux))
+            {
+                Bitmap copie = new Bitmap(brute.Width, brute.Height, PixelFormat.Format32bppArgb);
+                using (Graphics g = Graphics.FromImage(copie)) g.DrawImage(brute, 0, 0, brute.Width, brute.Height);
+                if (ImagePerso != null) ImagePerso.Dispose();
+                ImagePerso = copie;
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
+    // Copie l'image choisie dans les réglages, réduite à 256 px au plus. Renvoie null si tout va bien, sinon le message à montrer.
+    public static string ImporterPerso(string source)
+    {
+        try
+        {
+            if (!string.Equals(Path.GetExtension(source), ".png", StringComparison.OrdinalIgnoreCase))
+                return Lang.T("Ce fichier n'est pas un PNG. Choisis une image .png, de préférence avec un fond transparent.", "This file is not a PNG. Choose a .png image, preferably with a transparent background.", "Este archivo no es un PNG. Elige una imagen .png, a ser posible con fondo transparente.");
+            if (new FileInfo(source).Length > TaillePersoMax)
+                return Lang.T("Cette image est trop lourde (plus de 8 Mo). Réduis-la, puis réessaie.", "This image is too big (over 8 MB). Make it smaller, then try again.", "Esta imagen es demasiado pesada (más de 8 MB). Redúcela y vuelve a intentarlo.");
+            byte[] octets = File.ReadAllBytes(source);
+            using (MemoryStream flux = new MemoryStream(octets))
+            using (Image brute = Image.FromStream(flux))
+            {
+                if (brute.Width < 16 || brute.Height < 16 || brute.Width > 8000 || brute.Height > 8000)
+                    return Lang.T("Les dimensions de l'image ne conviennent pas (entre 16 et 8000 pixels de côté). Choisis une autre image.", "The size of the image is not suitable (16 to 8000 pixels per side). Choose another image.", "El tamaño de la imagen no es adecuado (de 16 a 8000 píxeles por lado). Elige otra imagen.");
+                float echelle = Math.Min(1f, (float)CotePerso / Math.Max(brute.Width, brute.Height));
+                int w = Math.Max(1, (int)Math.Round(brute.Width * echelle)), h = Math.Max(1, (int)Math.Round(brute.Height * echelle));
+                // On enregistre notre propre version : métadonnées et contenu étranger du fichier d'origine ne sont pas conservés.
+                using (Bitmap reduite = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(reduite))
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.DrawImage(brute, 0, 0, w, h);
+                    }
+                    Directory.CreateDirectory(Path.GetDirectoryName(FichierPerso));
+                    string temporaire = FichierPerso + ".tmp";
+                    reduite.Save(temporaire, ImageFormat.Png);
+                    if (File.Exists(FichierPerso)) File.Delete(FichierPerso);
+                    File.Move(temporaire, FichierPerso);
+                }
+            }
+            if (!ChargerPerso())
+                return Lang.T("L'image a été copiée mais ne se relit pas. Réessaie avec un autre fichier PNG.", "The image was copied but cannot be read back. Try another PNG file.", "La imagen se copió pero no se puede releer. Prueba con otro archivo PNG.");
+            return null;
+        }
+        catch (OutOfMemoryException)
+        {
+            return Lang.T("Ce fichier n'est pas une image valide. Choisis un vrai fichier PNG.", "This file is not a valid image. Choose a real PNG file.", "Este archivo no es una imagen válida. Elige un archivo PNG real.");
+        }
+        catch (Exception)
+        {
+            return Lang.T("Impossible de copier l'image dans les réglages. Vérifie qu'elle n'est pas ouverte ailleurs et que le disque n'est pas plein.", "Cannot copy the image into the settings. Check that it is not open elsewhere and that the disk is not full.", "No se puede copiar la imagen en los ajustes. Comprueba que no está abierta en otro sitio y que el disco no está lleno.");
+        }
+    }
+
+    public static void SupprimerPerso()
+    {
+        if (ImagePerso != null) { ImagePerso.Dispose(); ImagePerso = null; }
+        try { if (File.Exists(FichierPerso)) File.Delete(FichierPerso); } catch { }
+    }
+
+    // L'image tient dans le carré du buddy sans être déformée, posée en bas et centrée.
+    static RectangleF AjusterPerso(RectangleF r)
+    {
+        float e = Math.Min(r.Width / ImagePerso.Width, r.Height / ImagePerso.Height);
+        float w = ImagePerso.Width * e, h = ImagePerso.Height * e;
+        return new RectangleF(r.X + (r.Width - w) / 2, r.Bottom - h, w, h);
+    }
+
+    static GraphicsPath SilhouettePerso(RectangleF r)
+    {
+        RectangleF a = AjusterPerso(r);
+        GraphicsPath p = new GraphicsPath();
+        p.AddPath(Arrondi(a, Math.Min(a.Width, a.Height) * 0.18f), false);
+        return p;
+    }
+
+    // Un liseré de la couleur du contour (artiste en cours, ambre en alerte) autour de l'image, comme pour les autres buddies.
+    static void BuddyPerso(Graphics g, RectangleF r, Expression ex, double t, Color contour, bool animer, double hz)
+    {
+        GraphicsState etat = g.Save();
+        using (Matrix mv = Mouvement(r, ex, t, animer, hz)) g.MultiplyTransform(mv);
+        RectangleF a = AjusterPerso(r);
+        using (GraphicsPath sil = SilhouettePerso(r))
+        using (SolidBrush b = new SolidBrush(contour)) g.FillPath(b, sil);
+        float marge = Math.Min(a.Width, a.Height) * 0.05f;
+        RectangleF dedans = new RectangleF(a.X + marge, a.Y + marge, a.Width - 2 * marge, a.Height - 2 * marge);
+        InterpolationMode ancien = g.InterpolationMode;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(ImagePerso, dedans);
+        g.InterpolationMode = ancien;
+        g.Restore(etat);
+    }
 
     public static GraphicsPath Silhouette(RectangleF r)
     {
-        return Espece == 1 ? FormePatate(r) : Espece == 2 ? FormeMesange(r) : SilhouetteTamia(r);
+        if (Espece == IndexPerso && ImagePerso != null) return SilhouettePerso(r);
+        if (Espece >= 3 && Espece != IndexPerso) return Persos[Espece - 3].Forme(r);
+        return Espece == 1 ? FormePatate(r) : Espece == 2 ? FormeMesange(r) : SilhouetteTamia(r); // inclut Perso sans image
     }
 
     static GraphicsPath SilhouetteTamia(RectangleF r)
@@ -502,8 +652,11 @@ static class Dessin
 
     public static void Buddy(Graphics g, RectangleF r, Expression ex, double t, Color contour, bool animer, double hz = 2.0)
     {
-        if (Espece == 1) BuddyPatate(g, r, ex, t, contour, animer, hz);
+        if (Espece == IndexPerso && ImagePerso != null) BuddyPerso(g, r, ex, t, contour, animer, hz);
+        else if (Espece == IndexPerso) BuddyTamia(g, r, ex, t, contour, animer, hz);
+        else if (Espece == 1) BuddyPatate(g, r, ex, t, contour, animer, hz);
         else if (Espece == 2) BuddyMesange(g, r, ex, t, contour, animer, hz);
+        else if (Espece >= 3) BuddyGenerique(g, r, ex, t, contour, animer, hz, Persos[Espece - 3]);
         else BuddyTamia(g, r, ex, t, contour, animer, hz);
     }
 
@@ -782,6 +935,624 @@ static class Dessin
         g.Restore(etat);
     }
 
+    // ---------- Buddies à personnages : campagnol, alapi, renard, griffon bruxellois, extraterrestre, viking ----------
+    // Un personnage = une forme (silhouette de la fenêtre), un décor de visage dessiné avant les yeux, et des détails après (bec, mâchoire).
+    // Les yeux, la bouche, le headbang, le sommeil et l'alerte sont communs : voir BuddyGenerique.
+    public static readonly string[] Cles = { "tamia", "patate", "mesange", "campagnol", "alapi", "renard", "griffon", "alien", "viking" };
+
+    public class Perso
+    {
+        public Func<RectangleF, GraphicsPath> Forme;
+        public Action<Graphics, RectangleF> Fond;
+        public Action<Graphics, RectangleF, float> Avant;   // après le visage ; reçoit l'ouverture de la bouche (0 à 1)
+        public float Ecart = 0.20f, OeilY = 0.45f, OeilD = 0.13f, OeilH = 1f, BoucheY = 0.56f, ZX = 0.72f, ZY = 0.20f;
+        public bool Bouche = true;                           // false : le personnage dessine sa bouche lui-même (Avant)
+        public Color Encre = Color.FromArgb(40, 24, 14), Zed = Color.White, Anneau = Color.Empty;
+    }
+
+    static PointF Pt(RectangleF r, float x, float y) { return new PointF(r.X + r.Width * x, r.Y + r.Height * y); }
+
+    static PointF[] Pts(RectangleF r, float[] xy)
+    {
+        PointF[] p = new PointF[xy.Length / 2];
+        for (int i = 0; i < p.Length; i++) p[i] = Pt(r, xy[2 * i], xy[2 * i + 1]);
+        return p;
+    }
+
+    static void Poly(Graphics g, RectangleF r, Color c, params float[] xy)
+    {
+        using (SolidBrush b = new SolidBrush(c)) g.FillPolygon(b, Pts(r, xy));
+    }
+
+    static void Trace(Graphics g, RectangleF r, Color c, float epais, params float[] xy)
+    {
+        using (Pen p = new Pen(c, Math.Max(1f, epais)))
+        {
+            p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
+            g.DrawLines(p, Pts(r, xy));
+        }
+    }
+
+    static GraphicsPath Rel(RectangleF r, float x, float y, float w, float h, float rayon)
+    {
+        return Arrondi(new RectangleF(r.X + r.Width * x, r.Y + r.Height * y, r.Width * w, r.Height * h), r.Width * rayon);
+    }
+
+    static void Remp(Graphics g, GraphicsPath p, Color c) { using (SolidBrush b = new SolidBrush(c)) g.FillPath(b, p); }
+
+    static void Elp(GraphicsPath p, RectangleF r, float x, float y, float w, float h)
+    {
+        p.AddEllipse(r.X + r.Width * x, r.Y + r.Height * y, r.Width * w, r.Height * h);
+    }
+
+    // Les polygones d'une silhouette se dessinent dans le sens des aiguilles d'une montre (FillMode.Winding).
+    static void Tri(GraphicsPath p, RectangleF r, params float[] xy) { p.AddPolygon(Pts(r, xy)); }
+
+    // ----- Campagnol : tête ronde brun-gris, minuscules oreilles, grosses joues, moustaches -----
+    static readonly Color PelageCampagnol = ColorTranslator.FromHtml("#8A6A4B");
+    static readonly Color OmbreCampagnol = ColorTranslator.FromHtml("#6A4E36");
+    static readonly Color CremeCampagnol = ColorTranslator.FromHtml("#DCCBAA");
+    static readonly Color RoseCampagnol = ColorTranslator.FromHtml("#E39C97");
+
+    static GraphicsPath FormeCampagnol(RectangleF r)
+    {
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPath(Rel(r, 0.04f, 0.12f, 0.92f, 0.84f, 0.36f), false);
+        Elp(p, r, 0.07f, 0.03f, 0.25f, 0.25f);
+        Elp(p, r, 0.68f, 0.03f, 0.25f, 0.25f);
+        return p;
+    }
+
+    static void FondCampagnol(Graphics g, RectangleF r)
+    {
+        Ellipse(g, r, 0.07f, 0.03f, 0.25f, 0.25f, OmbreCampagnol);
+        Ellipse(g, r, 0.68f, 0.03f, 0.25f, 0.25f, OmbreCampagnol);
+        Ellipse(g, r, 0.12f, 0.08f, 0.15f, 0.15f, RoseCampagnol);
+        Ellipse(g, r, 0.73f, 0.08f, 0.15f, 0.15f, RoseCampagnol);
+        using (GraphicsPath tete = Rel(r, 0.04f, 0.12f, 0.92f, 0.84f, 0.36f)) Remp(g, tete, PelageCampagnol);
+        Ellipse(g, r, 0.10f, 0.50f, 0.40f, 0.42f, CremeCampagnol);
+        Ellipse(g, r, 0.50f, 0.50f, 0.40f, 0.42f, CremeCampagnol);
+        Ellipse(g, r, 0.13f, 0.56f, 0.12f, 0.07f, Color.FromArgb(110, RoseCampagnol));
+        Ellipse(g, r, 0.75f, 0.56f, 0.12f, 0.07f, Color.FromArgb(110, RoseCampagnol));
+        Ellipse(g, r, 0.44f, 0.49f, 0.12f, 0.08f, Color.FromArgb(120, 70, 70));
+        float e = Math.Max(1f, r.Width * 0.02f);
+        Trace(g, r, OmbreCampagnol, e, 0.31f, 0.56f, 0.07f, 0.51f);
+        Trace(g, r, OmbreCampagnol, e, 0.31f, 0.60f, 0.05f, 0.60f);
+        Trace(g, r, OmbreCampagnol, e, 0.31f, 0.64f, 0.08f, 0.69f);
+        Trace(g, r, OmbreCampagnol, e, 0.69f, 0.56f, 0.93f, 0.51f);
+        Trace(g, r, OmbreCampagnol, e, 0.69f, 0.60f, 0.95f, 0.60f);
+        Trace(g, r, OmbreCampagnol, e, 0.69f, 0.64f, 0.92f, 0.69f);
+    }
+
+    static Perso Campagnol()
+    {
+        Perso p = new Perso();
+        p.Forme = FormeCampagnol; p.Fond = FondCampagnol;
+        p.Ecart = 0.20f; p.OeilY = 0.40f; p.OeilD = 0.12f; p.BoucheY = 0.58f;
+        p.Encre = Color.FromArgb(34, 22, 14); p.Zed = CremeCampagnol;
+        return p;
+    }
+
+    // ----- Alapi (oiseau de la famille des fourmiliers, Thamnophilidae) : gris ardoise, bavette noire, dessous roux, cercle oculaire bleu, bec crochu -----
+    static readonly Color GrisAlapi = ColorTranslator.FromHtml("#66727F");
+    static readonly Color AileAlapi = ColorTranslator.FromHtml("#4B5561");
+    static readonly Color NoirAlapi = ColorTranslator.FromHtml("#1F2329");
+    static readonly Color RouxAlapi = ColorTranslator.FromHtml("#B5683B");
+    static readonly Color BecAlapi = ColorTranslator.FromHtml("#3B424A");
+    static readonly Color CercleAlapi = ColorTranslator.FromHtml("#8CC8E8");
+
+    static GraphicsPath FormeAlapi(RectangleF r)
+    {
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPath(Rel(r, 0.06f, 0.12f, 0.88f, 0.84f, 0.38f), false);
+        Tri(p, r, 0.34f, 0.20f, 0.40f, 0.02f, 0.48f, 0.12f, 0.58f, 0.0f, 0.64f, 0.20f);   // petite huppe
+        return p;
+    }
+
+    static void FondAlapi(Graphics g, RectangleF r)
+    {
+        using (GraphicsPath corps = FormeAlapi(r))
+        {
+            Remp(g, corps, GrisAlapi);
+            GraphicsState etat = g.Save();
+            g.SetClip(corps, CombineMode.Intersect);
+            Ellipse(g, r, -0.05f, 0.64f, 1.10f, 0.50f, RouxAlapi);
+            Ellipse(g, r, -0.12f, 0.42f, 0.30f, 0.52f, AileAlapi);
+            Ellipse(g, r, 0.82f, 0.42f, 0.30f, 0.52f, AileAlapi);
+            Ellipse(g, r, 0.04f, 0.54f, 0.07f, 0.06f, Color.White);
+            Ellipse(g, r, 0.07f, 0.68f, 0.07f, 0.06f, Color.White);
+            Ellipse(g, r, 0.89f, 0.54f, 0.07f, 0.06f, Color.White);
+            Ellipse(g, r, 0.86f, 0.68f, 0.07f, 0.06f, Color.White);
+            using (GraphicsPath bavette = Rel(r, 0.31f, 0.60f, 0.38f, 0.34f, 0.16f)) Remp(g, bavette, NoirAlapi);
+            g.Restore(etat);
+        }
+    }
+
+    static void AvantAlapi(Graphics g, RectangleF r, float o)
+    {
+        // Bec : la mandature du haut est crochue ; le bas descend quand l'oiseau parle ou chante.
+        if (o > 0.08f)
+        {
+            Poly(g, r, Color.FromArgb(120, 30, 40), 0.46f, 0.52f, 0.54f, 0.52f, 0.5f, 0.62f + 0.07f * o);
+            Poly(g, r, BecAlapi, 0.465f, 0.54f + 0.07f * o, 0.535f, 0.54f + 0.07f * o, 0.5f, 0.62f + 0.07f * o);
+        }
+        Poly(g, r, BecAlapi, 0.43f, 0.39f, 0.57f, 0.39f, 0.53f, 0.53f, 0.50f, 0.58f, 0.47f, 0.53f);
+        Poly(g, r, Color.FromArgb(70, 255, 255, 255), 0.46f, 0.41f, 0.50f, 0.41f, 0.49f, 0.47f);
+    }
+
+    static Perso Alapi()
+    {
+        Perso p = new Perso();
+        p.Forme = FormeAlapi; p.Fond = FondAlapi; p.Avant = AvantAlapi; p.Bouche = false;
+        p.Ecart = 0.21f; p.OeilY = 0.30f; p.OeilD = 0.10f; p.Anneau = CercleAlapi;
+        p.Encre = Color.Black; p.Zed = Color.White; p.ZY = 0.10f;
+        return p;
+    }
+
+    // ----- Renard : roux, oreilles pointues à bout sombre, joues et museau crème -----
+    static readonly Color PelageRenard = ColorTranslator.FromHtml("#E2702A");
+    static readonly Color CremeRenard = ColorTranslator.FromHtml("#F8EBDD");
+    static readonly Color SombreRenard = ColorTranslator.FromHtml("#3B2A24");
+
+    static GraphicsPath FormeRenard(RectangleF r)
+    {
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPath(Rel(r, 0.06f, 0.20f, 0.88f, 0.76f, 0.30f), false);
+        Tri(p, r, 0.06f, 0.34f, 0.12f, 0.0f, 0.40f, 0.22f);
+        Tri(p, r, 0.60f, 0.22f, 0.88f, 0.0f, 0.94f, 0.34f);
+        return p;
+    }
+
+    static void FondRenard(Graphics g, RectangleF r)
+    {
+        Poly(g, r, PelageRenard, 0.06f, 0.34f, 0.12f, 0.0f, 0.40f, 0.22f);
+        Poly(g, r, PelageRenard, 0.60f, 0.22f, 0.88f, 0.0f, 0.94f, 0.34f);
+        Poly(g, r, SombreRenard, 0.096f, 0.136f, 0.12f, 0.0f, 0.232f, 0.088f);
+        Poly(g, r, SombreRenard, 0.768f, 0.088f, 0.88f, 0.0f, 0.904f, 0.136f);
+        Poly(g, r, CremeRenard, 0.13f, 0.31f, 0.15f, 0.13f, 0.29f, 0.22f);
+        Poly(g, r, CremeRenard, 0.71f, 0.22f, 0.85f, 0.13f, 0.87f, 0.31f);
+        using (GraphicsPath tete = Rel(r, 0.06f, 0.20f, 0.88f, 0.76f, 0.30f))
+        {
+            Remp(g, tete, PelageRenard);
+            GraphicsState etat = g.Save();
+            g.SetClip(tete, CombineMode.Intersect);
+            Ellipse(g, r, -0.02f, 0.52f, 0.54f, 0.50f, CremeRenard);
+            Ellipse(g, r, 0.48f, 0.52f, 0.54f, 0.50f, CremeRenard);
+            Ellipse(g, r, 0.33f, 0.40f, 0.34f, 0.52f, CremeRenard);
+            g.Restore(etat);
+        }
+        Ellipse(g, r, 0.44f, 0.53f, 0.12f, 0.09f, SombreRenard);
+        Ellipse(g, r, 0.47f, 0.54f, 0.04f, 0.02f, Color.FromArgb(150, 255, 255, 255));
+    }
+
+    static Perso Renard()
+    {
+        Perso p = new Perso();
+        p.Forme = FormeRenard; p.Fond = FondRenard;
+        p.Ecart = 0.20f; p.OeilY = 0.38f; p.OeilD = 0.12f; p.BoucheY = 0.63f;
+        p.Encre = Color.FromArgb(40, 24, 18); p.Zed = CremeRenard; p.ZY = 0.14f;
+        return p;
+    }
+
+    // ----- Griffon bruxellois : poil roux broussailleux, masque noir, barbe, et ses deux canines du bas qui dépassent -----
+    static readonly Color PoilGriffon = ColorTranslator.FromHtml("#2B2B2E");
+    static readonly Color BarbeGriffon = ColorTranslator.FromHtml("#1A1A1C");
+    static readonly Color OreilleGriffon = ColorTranslator.FromHtml("#101012");
+    static readonly Color MasqueGriffon = ColorTranslator.FromHtml("#050505");
+
+    static GraphicsPath FormeGriffon(RectangleF r)
+    {
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPath(Rel(r, 0.08f, 0.14f, 0.84f, 0.82f, 0.30f), false);
+        Tri(p, r, 0.05f, 0.36f, 0.08f, 0.04f, 0.34f, 0.20f);
+        Tri(p, r, 0.66f, 0.20f, 0.92f, 0.04f, 0.95f, 0.36f);
+        Elp(p, r, 0.14f, 0.60f, 0.72f, 0.38f);
+        return p;
+    }
+
+    static void FondGriffon(Graphics g, RectangleF r)
+    {
+        Poly(g, r, OreilleGriffon, 0.05f, 0.36f, 0.08f, 0.04f, 0.34f, 0.20f);
+        Poly(g, r, OreilleGriffon, 0.66f, 0.20f, 0.92f, 0.04f, 0.95f, 0.36f);
+        Poly(g, r, Color.FromArgb(120, 190, 110, 90), 0.10f, 0.30f, 0.11f, 0.11f, 0.25f, 0.20f);
+        Poly(g, r, Color.FromArgb(120, 190, 110, 90), 0.75f, 0.20f, 0.89f, 0.11f, 0.90f, 0.30f);
+        using (GraphicsPath tete = Rel(r, 0.08f, 0.14f, 0.84f, 0.82f, 0.30f)) Remp(g, tete, PoilGriffon);
+        Ellipse(g, r, 0.14f, 0.52f, 0.72f, 0.46f, BarbeGriffon);
+        Ellipse(g, r, 0.18f, 0.80f, 0.14f, 0.16f, BarbeGriffon);
+        Ellipse(g, r, 0.68f, 0.80f, 0.14f, 0.16f, BarbeGriffon);
+        Ellipse(g, r, 0.30f, 0.46f, 0.40f, 0.30f, MasqueGriffon);
+        Ellipse(g, r, 0.41f, 0.46f, 0.18f, 0.10f, Color.FromArgb(10, 8, 6));
+        Ellipse(g, r, 0.46f, 0.475f, 0.06f, 0.03f, Color.FromArgb(150, 200, 200, 200));
+        Poly(g, r, OreilleGriffon, 0.16f, 0.27f, 0.40f, 0.25f, 0.41f, 0.29f, 0.17f, 0.31f);   // sourcils broussailleux
+        Poly(g, r, OreilleGriffon, 0.60f, 0.25f, 0.84f, 0.27f, 0.83f, 0.31f, 0.59f, 0.29f);
+    }
+
+    static void AvantGriffon(Graphics g, RectangleF r, float o)
+    {
+        float j = 0.07f * o;   // la mâchoire descend quand il parle
+        if (o > 0.08f) Ellipse(g, r, 0.37f, 0.64f, 0.26f, 0.03f + 0.12f * o, Color.FromArgb(140, 40, 52));
+        using (GraphicsPath levre = Rel(r, 0.33f, 0.685f + j, 0.34f, 0.075f, 0.03f)) Remp(g, levre, Color.FromArgb(96, 52, 38));
+        Poly(g, r, Color.White, 0.350f, 0.695f + j, 0.372f, 0.595f + j, 0.396f, 0.695f + j);   // canines : pointes vers le haut, devant le museau
+        Poly(g, r, Color.White, 0.604f, 0.695f + j, 0.628f, 0.595f + j, 0.650f, 0.695f + j);
+    }
+
+    static Perso Griffon()
+    {
+        Perso p = new Perso();
+        p.Forme = FormeGriffon; p.Fond = FondGriffon; p.Avant = AvantGriffon; p.Bouche = false;
+        p.Ecart = 0.22f; p.OeilY = 0.37f; p.OeilD = 0.15f;
+        p.Encre = Color.FromArgb(24, 14, 8); p.Zed = Color.FromArgb(240, 214, 190); p.ZY = 0.10f;
+        return p;
+    }
+
+    // ----- Extraterrestre : tête verte en poire, grands yeux noirs, deux antennes -----
+    static readonly Color PeauAlien = ColorTranslator.FromHtml("#7FD15B");
+    static readonly Color OmbreAlien = ColorTranslator.FromHtml("#2F7A2C");
+    static readonly Color LueurAlien = ColorTranslator.FromHtml("#FFD84D");
+
+    static GraphicsPath FormeAlien(RectangleF r)
+    {
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPath(Rel(r, 0.04f, 0.14f, 0.92f, 0.84f, 0.42f), false);
+        Tri(p, r, 0.22f, 0.10f, 0.26f, 0.10f, 0.36f, 0.22f, 0.30f, 0.22f);
+        Tri(p, r, 0.74f, 0.10f, 0.78f, 0.10f, 0.70f, 0.22f, 0.64f, 0.22f);
+        Elp(p, r, 0.15f, 0.0f, 0.14f, 0.14f);
+        Elp(p, r, 0.71f, 0.0f, 0.14f, 0.14f);
+        return p;
+    }
+
+    static void FondAlien(Graphics g, RectangleF r)
+    {
+        float e = Math.Max(1.5f, r.Width * 0.035f);
+        Trace(g, r, OmbreAlien, e, 0.31f, 0.21f, 0.22f, 0.09f);
+        Trace(g, r, OmbreAlien, e, 0.69f, 0.21f, 0.78f, 0.09f);
+        Ellipse(g, r, 0.15f, 0.0f, 0.14f, 0.14f, LueurAlien);
+        Ellipse(g, r, 0.71f, 0.0f, 0.14f, 0.14f, LueurAlien);
+        using (GraphicsPath tete = Rel(r, 0.04f, 0.14f, 0.92f, 0.84f, 0.42f))
+        {
+            Remp(g, tete, PeauAlien);
+            GraphicsState etat = g.Save();
+            g.SetClip(tete, CombineMode.Intersect);
+            Ellipse(g, r, 0.20f, 0.60f, 0.90f, 0.60f, Color.FromArgb(55, OmbreAlien));
+            g.Restore(etat);
+        }
+        Ellipse(g, r, 0.18f, 0.19f, 0.34f, 0.10f, Color.FromArgb(80, 255, 255, 255));
+        Ellipse(g, r, 0.45f, 0.205f, 0.03f, 0.025f, OmbreAlien);
+        Ellipse(g, r, 0.52f, 0.205f, 0.03f, 0.025f, OmbreAlien);
+        Ellipse(g, r, 0.46f, 0.56f, 0.025f, 0.03f, OmbreAlien);
+        Ellipse(g, r, 0.515f, 0.56f, 0.025f, 0.03f, OmbreAlien);
+    }
+
+    static Perso Alien()
+    {
+        Perso p = new Perso();
+        p.Forme = FormeAlien; p.Fond = FondAlien;
+        p.Ecart = 0.21f; p.OeilY = 0.42f; p.OeilD = 0.20f; p.OeilH = 1.3f; p.BoucheY = 0.64f;
+        p.Encre = Color.FromArgb(8, 16, 12); p.Zed = Color.White; p.ZY = 0.16f;
+        return p;
+    }
+
+    // ----- Viking : casque à cornes asymétriques (une grande recourbée, une petite droite), grande barbe blonde tressée, nez rosé -----
+    static readonly Color PeauViking = ColorTranslator.FromHtml("#F1C9A0");
+    static readonly Color BarbeViking = ColorTranslator.FromHtml("#D9962E");
+    static readonly Color MoustacheViking = ColorTranslator.FromHtml("#E9B04A");
+    static readonly Color CasqueViking = ColorTranslator.FromHtml("#9AA3AD");
+    static readonly Color BordCasque = ColorTranslator.FromHtml("#69727C");
+    static readonly Color CorneViking = ColorTranslator.FromHtml("#F3E9D2");
+
+    static GraphicsPath FormeViking(RectangleF r)
+    {
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPath(Rel(r, 0.10f, 0.16f, 0.80f, 0.80f, 0.30f), false);
+        // Corne gauche : grande, recourbée, le bout se replie vers la tête (twist).
+        Tri(p, r, 0.14f, 0.40f, -0.02f, 0.34f, -0.04f, 0.14f, 0.04f, 0.0f, 0.18f, 0.06f, 0.22f, 0.26f);
+        // Corne droite : plus petite et plus droite, pour casser la symétrie.
+        Tri(p, r, 0.80f, 0.28f, 0.87f, 0.20f, 0.93f, 0.13f, 0.89f, 0.25f, 0.84f, 0.31f);
+        return p;
+    }
+
+    static void FondViking(Graphics g, RectangleF r)
+    {
+        Poly(g, r, CorneViking, 0.14f, 0.40f, -0.02f, 0.34f, -0.04f, 0.14f, 0.04f, 0.0f, 0.18f, 0.06f, 0.22f, 0.26f);
+        Poly(g, r, CorneViking, 0.80f, 0.28f, 0.87f, 0.20f, 0.93f, 0.13f, 0.89f, 0.25f, 0.84f, 0.31f);
+        Trace(g, r, Color.FromArgb(120, 160, 130, 90), Math.Max(1f, r.Width * 0.02f), 0.08f, 0.32f, -0.01f, 0.14f);
+        Trace(g, r, Color.FromArgb(120, 160, 130, 90), Math.Max(1f, r.Width * 0.02f), 0.86f, 0.27f, 0.91f, 0.16f);
+        using (GraphicsPath tete = Rel(r, 0.10f, 0.16f, 0.80f, 0.80f, 0.30f))
+        {
+            Remp(g, tete, PeauViking);
+            GraphicsState etat = g.Save();
+            g.SetClip(tete, CombineMode.Intersect);
+            Ellipse(g, r, 0.04f, 0.50f, 0.92f, 0.56f, BarbeViking);
+            g.Restore(etat);
+        }
+        Ellipse(g, r, 0.22f, 0.52f, 0.30f, 0.14f, MoustacheViking);
+        Ellipse(g, r, 0.48f, 0.52f, 0.30f, 0.14f, MoustacheViking);
+        Ellipse(g, r, 0.16f, 0.80f, 0.12f, 0.17f, BarbeViking);          // tresses
+        Ellipse(g, r, 0.72f, 0.80f, 0.12f, 0.17f, BarbeViking);
+        Ellipse(g, r, 0.17f, 0.86f, 0.10f, 0.03f, Color.FromArgb(150, 120, 70, 20));
+        Ellipse(g, r, 0.73f, 0.86f, 0.10f, 0.03f, Color.FromArgb(150, 120, 70, 20));
+        using (GraphicsPath casque = Rel(r, 0.08f, 0.12f, 0.84f, 0.26f, 0.28f)) Remp(g, casque, CasqueViking);
+        using (GraphicsPath bord = Rel(r, 0.08f, 0.31f, 0.84f, 0.07f, 0.03f)) Remp(g, bord, BordCasque);
+        using (GraphicsPath nasal = Rel(r, 0.47f, 0.31f, 0.06f, 0.20f, 0.02f)) Remp(g, nasal, BordCasque);
+        Ellipse(g, r, 0.17f, 0.33f, 0.03f, 0.03f, CorneViking);        // rivets
+        Ellipse(g, r, 0.85f, 0.29f, 0.03f, 0.03f, CorneViking);
+        Ellipse(g, r, 0.455f, 0.49f, 0.09f, 0.08f, Color.FromArgb(229, 154, 126));
+        Ellipse(g, r, 0.16f, 0.46f, 0.11f, 0.06f, Color.FromArgb(90, 229, 130, 110));
+        Ellipse(g, r, 0.73f, 0.46f, 0.11f, 0.06f, Color.FromArgb(90, 229, 130, 110));
+    }
+
+    static Perso Viking()
+    {
+        Perso p = new Perso();
+        p.Forme = FormeViking; p.Fond = FondViking;
+        p.Ecart = 0.19f; p.OeilY = 0.455f; p.OeilD = 0.10f; p.BoucheY = 0.62f;
+        p.Encre = Color.FromArgb(46, 28, 14); p.Zed = Color.White; p.ZY = 0.10f;
+        return p;
+    }
+
+    static Perso[] persos;
+    static Perso[] Persos
+    {
+        get
+        {
+            if (persos == null) persos = new Perso[] { Campagnol(), Alapi(), Renard(), Griffon(), Alien(), Viking() };
+            return persos;
+        }
+    }
+
+    // Le visage commun : liseré de la couleur du contour, décor du personnage, yeux, bouche, détails, sommeil.
+    static void BuddyGenerique(Graphics g, RectangleF r, Expression ex, double t, Color contour, bool animer, double hz, Perso p)
+    {
+        GraphicsState etat = g.Save();
+        using (Matrix mv = Mouvement(r, ex, t, animer, hz)) g.MultiplyTransform(mv);
+        using (GraphicsPath sil = p.Forme(r)) Remp(g, sil, contour);
+        float cx = r.X + r.Width / 2, cy = r.Y + r.Height * 0.52f;
+        g.TranslateTransform(cx, cy);
+        g.ScaleTransform(0.92f, 0.92f);
+        g.TranslateTransform(-cx, -cy);
+        p.Fond(g, r);
+
+        bool ferme = ex == Expression.Dort || (animer && (t % 4.0) > 3.85);
+        for (int i = 0; i < 2; i++)
+        {
+            float x = i == 0 ? 0.5f - p.Ecart : 0.5f + p.Ecart, d = p.OeilD * (ex == Expression.Alerte ? 1.12f : 1f), h = d * p.OeilH;
+            if (ex == Expression.Musique && !ferme)
+            {
+                // yeux serrés en chevrons « > < » pendant le headbang
+                using (Pen s = new Pen(p.Encre, Math.Max(1.5f, r.Width * 0.045f)))
+                {
+                    s.StartCap = LineCap.Round; s.EndCap = LineCap.Round; s.LineJoin = LineJoin.Round;
+                    float sens = i == 0 ? 1f : -1f, ex0 = x - sens * 0.05f, ex1 = x + sens * 0.04f;
+                    g.DrawLines(s, new PointF[] { Pt(r, ex0, p.OeilY - 0.05f), Pt(r, ex1, p.OeilY), Pt(r, ex0, p.OeilY + 0.05f) });
+                }
+            }
+            else if (ferme)
+                using (Pen s = new Pen(p.Encre, Math.Max(1.5f, r.Width * 0.04f)))
+                {
+                    s.StartCap = LineCap.Round; s.EndCap = LineCap.Round;
+                    g.DrawArc(s, r.X + r.Width * (x - 0.065f), r.Y + r.Height * (p.OeilY + (ex == Expression.Dort ? -0.02f : -0.01f)), r.Width * 0.13f, r.Height * 0.09f, ex == Expression.Dort ? 0 : 180, 180);
+                }
+            else
+            {
+                if (p.Anneau.A > 0) Ellipse(g, r, x - d * 0.85f, p.OeilY - h * 0.85f, d * 1.7f, h * 1.7f, p.Anneau);
+                Ellipse(g, r, x - d / 2, p.OeilY - h / 2, d, h, p.Encre);
+                Ellipse(g, r, x - d / 2 + d * 0.22f, p.OeilY - h / 2 + h * 0.12f, d * 0.38f, d * 0.38f, Color.White);
+            }
+        }
+
+        // Bouche : sourire au repos, ronde pendant le sommeil, ouverte quand il parle ou chante.
+        float ouverte = ex == Expression.Parle ? (animer ? (float)Math.Abs(Math.Sin(t * 12)) : 0.6f)
+            : ex == Expression.Musique && animer ? (float)Math.Pow((1 - Math.Cos(2 * Math.PI * hz * t)) / 2, 2) : 0f;
+        if (p.Bouche)
+        {
+            if (ex == Expression.Dort) Ellipse(g, r, 0.47f, p.BoucheY + 0.07f, 0.06f, 0.05f, p.Encre);
+            else if (ouverte > 0.08f) Ellipse(g, r, 0.43f, p.BoucheY + 0.05f, 0.14f, 0.03f + 0.10f * ouverte, p.Encre);
+            else
+                using (Pen s = new Pen(p.Encre, Math.Max(1.2f, r.Width * 0.035f)))
+                {
+                    s.StartCap = LineCap.Round; s.EndCap = LineCap.Round;
+                    g.DrawArc(s, r.X + r.Width * 0.42f, r.Y + r.Height * p.BoucheY, r.Width * 0.16f, r.Height * 0.10f, 15, 150);
+                }
+        }
+        if (p.Avant != null) p.Avant(g, r, ex == Expression.Dort ? 0f : ouverte);
+        if (ex == Expression.Dort)
+        {
+            float o = animer ? (float)((t * 0.5) % 1.0) : 0.3f;
+            using (SolidBrush z = new SolidBrush(Color.FromArgb((int)(240 * (1 - o)), p.Zed)))
+                g.DrawString("z", PoliceZ, z, r.X + r.Width * (p.ZX + 0.05f * o), r.Y + r.Height * (p.ZY - 0.05f * o));
+        }
+        g.Restore(etat);
+    }
+
+    // ---------- Météo : codes WMO d'Open-Meteo, icônes dessinées en code, fond de bulle ----------
+    // Genres : 0 dégagé, 1 éclaircies, 2 couvert, 3 brouillard, 4 pluie (bruine, averses), 5 neige, 6 orage.
+    public static int GenreMeteo(int code)
+    {
+        if (code == 0) return 0;
+        if (code <= 2) return 1;
+        if (code == 3) return 2;
+        if (code == 45 || code == 48) return 3;
+        if ((code >= 71 && code <= 77) || code == 85 || code == 86) return 5;
+        if (code >= 95) return 6;
+        return 4;
+    }
+
+    public static string DecrireMeteo(int code)
+    {
+        switch (code)
+        {
+            case 0: return Lang.T("Ciel dégagé", "Clear sky", "Cielo despejado");
+            case 1: return Lang.T("Plutôt dégagé", "Mainly clear", "Mayormente despejado");
+            case 2: return Lang.T("Éclaircies", "Partly cloudy", "Parcialmente nublado");
+            case 3: return Lang.T("Couvert", "Overcast", "Cubierto");
+            case 45: case 48: return Lang.T("Brouillard", "Fog", "Niebla");
+            case 51: case 53: case 55: return Lang.T("Bruine", "Drizzle", "Llovizna");
+            case 56: case 57: return Lang.T("Bruine verglaçante", "Freezing drizzle", "Llovizna helada");
+            case 61: return Lang.T("Pluie faible", "Light rain", "Lluvia débil");
+            case 63: return Lang.T("Pluie", "Rain", "Lluvia");
+            case 65: return Lang.T("Forte pluie", "Heavy rain", "Lluvia fuerte");
+            case 66: case 67: return Lang.T("Pluie verglaçante", "Freezing rain", "Lluvia helada");
+            case 71: return Lang.T("Neige faible", "Light snow", "Nieve débil");
+            case 73: return Lang.T("Neige", "Snow", "Nieve");
+            case 75: return Lang.T("Forte neige", "Heavy snow", "Nieve fuerte");
+            case 77: return Lang.T("Grains de neige", "Snow grains", "Granos de nieve");
+            case 80: case 81: case 82: return Lang.T("Averses", "Rain showers", "Chubascos");
+            case 85: case 86: return Lang.T("Averses de neige", "Snow showers", "Chubascos de nieve");
+            case 95: return Lang.T("Orage", "Thunderstorm", "Tormenta");
+            case 96: case 97: case 99: return Lang.T("Orage et grêle", "Thunderstorm with hail", "Tormenta con granizo");
+            default: return Lang.T("Météo inconnue", "Unknown weather", "Tiempo desconocido");
+        }
+    }
+
+    static void Soleil(Graphics g, RectangleF r, float cx, float cy, float rayon, Color c)
+    {
+        float px = r.X + r.Width * cx, py = r.Y + r.Height * cy, ray = r.Width * rayon;
+        using (SolidBrush b = new SolidBrush(c)) g.FillEllipse(b, px - ray, py - ray, 2 * ray, 2 * ray);
+        using (Pen p = new Pen(c, Math.Max(1.2f, ray * 0.18f)))
+        {
+            p.StartCap = LineCap.Round; p.EndCap = LineCap.Round;
+            for (int i = 0; i < 8; i++)
+            {
+                double a = i * Math.PI / 4;
+                float ca = (float)Math.Cos(a), sa = (float)Math.Sin(a);
+                g.DrawLine(p, px + ca * ray * 1.45f, py + sa * ray * 1.45f, px + ca * ray * 1.85f, py + sa * ray * 1.85f);
+            }
+        }
+    }
+
+    static void Lune(Graphics g, RectangleF r, float cx, float cy, float rayon, Color c)
+    {
+        float px = r.X + r.Width * cx, py = r.Y + r.Height * cy, ray = r.Width * rayon;
+        using (GraphicsPath disque = new GraphicsPath())
+        using (GraphicsPath creux = new GraphicsPath())
+        {
+            disque.AddEllipse(px - ray, py - ray, 2 * ray, 2 * ray);
+            creux.AddEllipse(px - ray * 0.35f, py - ray * 1.15f, 2 * ray, 2 * ray);   // décalé : il creuse le croissant
+            using (Region croissant = new Region(disque))
+            using (SolidBrush b = new SolidBrush(c))
+            {
+                croissant.Exclude(creux);
+                g.FillRegion(b, croissant);
+            }
+        }
+    }
+
+    // Trait simple entre deux points relatifs au carré r.
+    static void TraitRel(Graphics g, RectangleF r, Color c, float e, float x1, float y1, float x2, float y2)
+    {
+        using (Pen p = new Pen(c, e))
+        {
+            p.StartCap = LineCap.Round; p.EndCap = LineCap.Round;
+            g.DrawLine(p, r.X + r.Width * x1, r.Y + r.Height * y1, r.X + r.Width * x2, r.Y + r.Height * y2);
+        }
+    }
+
+    static void PointRel(Graphics g, RectangleF r, Color c, float x, float y, float d)
+    {
+        using (SolidBrush b = new SolidBrush(c)) g.FillEllipse(b, r.X + r.Width * x - r.Width * d / 2, r.Y + r.Height * y - r.Width * d / 2, r.Width * d, r.Width * d);
+    }
+
+    // Nuage : une base arrondie et deux bosses, remplis d'un seul tenant (la transparence ne se cumule pas).
+    static void Nuage(Graphics g, RectangleF r, float cx, float cy, float largeur, Color c)
+    {
+        float w = r.Width * largeur, x = r.X + r.Width * cx - w / 2, y = r.Y + r.Height * cy, h = w * 0.34f;
+        using (GraphicsPath p = new GraphicsPath(FillMode.Winding))
+        {
+            p.AddArc(x, y, h, h, 90, 180);
+            p.AddArc(x + w - h, y, h, h, 270, 180);
+            p.CloseFigure();
+            p.AddEllipse(x + w * 0.10f, y - h * 0.62f, w * 0.40f, w * 0.40f);
+            p.AddEllipse(x + w * 0.36f, y - h * 1.05f, w * 0.50f, w * 0.50f);
+            using (SolidBrush b = new SolidBrush(c)) g.FillPath(b, p);
+        }
+    }
+
+    // Icône météo dans un carré. gris : couleur des nuages (celle du thème) ; a : opacité de 0 à 255.
+    public static void Meteo(Graphics g, RectangleF r, int code, bool jour, Color gris, int a)
+    {
+        int genre = GenreMeteo(code);
+        Color soleil = Color.FromArgb(a, 255, 197, 61), lune = Color.FromArgb(a, 244, 232, 186), nuage = Color.FromArgb(a, gris), eau = Color.FromArgb(a, 96, 170, 235);
+        float e = Math.Max(1.2f, r.Width * 0.045f);
+        SmoothingMode ancien = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        if (genre == 0)
+        {
+            if (jour) Soleil(g, r, 0.5f, 0.5f, 0.20f, soleil); else Lune(g, r, 0.5f, 0.5f, 0.30f, lune);
+        }
+        else if (genre == 1)
+        {
+            if (jour) Soleil(g, r, 0.36f, 0.36f, 0.14f, soleil); else Lune(g, r, 0.36f, 0.36f, 0.20f, lune);
+            Nuage(g, r, 0.58f, 0.62f, 0.62f, nuage);
+        }
+        else if (genre == 2)
+        {
+            Nuage(g, r, 0.40f, 0.40f, 0.50f, Color.FromArgb(a * 2 / 3, gris));
+            Nuage(g, r, 0.58f, 0.60f, 0.64f, nuage);
+        }
+        else
+        {
+            Nuage(g, r, 0.5f, 0.38f, 0.66f, nuage);
+            if (genre == 3)
+            {
+                TraitRel(g, r, nuage, e, 0.20f, 0.70f, 0.80f, 0.70f);
+                TraitRel(g, r, nuage, e, 0.30f, 0.80f, 0.70f, 0.80f);
+                TraitRel(g, r, nuage, e, 0.20f, 0.90f, 0.80f, 0.90f);
+            }
+            else if (genre == 4)
+            {
+                TraitRel(g, r, eau, e, 0.36f, 0.64f, 0.31f, 0.82f);
+                TraitRel(g, r, eau, e, 0.52f, 0.64f, 0.47f, 0.82f);
+                TraitRel(g, r, eau, e, 0.68f, 0.64f, 0.63f, 0.82f);
+            }
+            else if (genre == 5)
+            {
+                PointRel(g, r, nuage, 0.33f, 0.72f, 0.09f);
+                PointRel(g, r, nuage, 0.50f, 0.84f, 0.09f);
+                PointRel(g, r, nuage, 0.67f, 0.72f, 0.09f);
+            }
+            else
+            {
+                PointF[] eclair = {
+                    new PointF(r.X + r.Width * 0.52f, r.Y + r.Height * 0.56f), new PointF(r.X + r.Width * 0.40f, r.Y + r.Height * 0.76f),
+                    new PointF(r.X + r.Width * 0.49f, r.Y + r.Height * 0.76f), new PointF(r.X + r.Width * 0.44f, r.Y + r.Height * 0.94f),
+                    new PointF(r.X + r.Width * 0.64f, r.Y + r.Height * 0.70f), new PointF(r.X + r.Width * 0.54f, r.Y + r.Height * 0.70f),
+                    new PointF(r.X + r.Width * 0.60f, r.Y + r.Height * 0.56f) };
+                using (SolidBrush b = new SolidBrush(soleil)) g.FillPolygon(b, eclair);
+            }
+        }
+        g.SmoothingMode = ancien;
+    }
+
+    // Fond de la bulle : une grande icône pâle près de l'en-tête, et l'ambiance (pluie, neige, brume, étoiles) sur toute la bulle.
+    public static void FondMeteo(Graphics g, Rectangle bulle, Rectangle rangee, int code, bool jour, Color gris, float k, int decalageDroite)
+    {
+        GraphicsState etat = g.Save();
+        g.SetClip(bulle, CombineMode.Intersect);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        int genre = GenreMeteo(code);
+        if (genre == 4 || genre == 6)
+            using (Pen p = new Pen(Color.FromArgb(26, 96, 170, 235), Math.Max(1f, k * 1.2f)))
+                for (float x = bulle.X; x < bulle.Right + bulle.Height * 0.25f; x += 15 * k)
+                    g.DrawLine(p, x, bulle.Y, x - bulle.Height * 0.25f, bulle.Bottom);
+        if (genre == 5 || (genre == 0 && !jour))
+        {
+            Color c = genre == 5 ? Color.FromArgb(70, gris) : Color.FromArgb(90, 244, 232, 186);
+            using (SolidBrush b = new SolidBrush(c))
+                for (int i = 0; i < 26; i++)
+                {
+                    float x = bulle.X + ((i * 73) % 97) / 97f * bulle.Width, y = bulle.Y + ((i * 41) % 89) / 89f * bulle.Height;
+                    float d = (1 + i % 3) * k * (genre == 5 ? 1.1f : 0.8f);
+                    g.FillEllipse(b, x, y, d, d);
+                }
+        }
+        if (genre == 3)
+            using (Pen p = new Pen(Color.FromArgb(22, gris), Math.Max(2f, 5 * k)))
+                for (int i = 1; i <= 3; i++) g.DrawLine(p, bulle.X, bulle.Y + bulle.Height * i / 4f, bulle.Right, bulle.Y + bulle.Height * i / 4f);
+        float taille = rangee.Height * 1.15f;
+        Meteo(g, new RectangleF(bulle.Right - decalageDroite - taille * 1.05f, rangee.Y + (rangee.Height - taille) / 2f, taille, taille), code, jour, gris, 62);
+        g.Restore(etat);
+    }
+
     // Icône près de l'horloge : le buddy choisi sur une tuile à la couleur d'accentuation (ambre quand un exercice attend).
     public static Icon Icone(Color fond, bool pied)
     {
@@ -986,6 +1757,39 @@ static class Telechargement
         if (texte.IndexOf("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase) < 0)
             throw new InvalidDataException(Lang.T("la page reçue n'est pas un agenda iCal (proxy ?)", "the page received is not an iCal calendar (proxy?)", "la página recibida no es un calendario iCal (¿proxy?)"));
         return texte;
+    }
+
+    // Téléchargement d'un texte quelconque (météo) : même proxy et même identification que l'agenda, sans contrôle iCal.
+    // Pas de compression demandée : certains proxys d'entreprise abîment le flux gzip/deflate en l'inspectant,
+    // ce qui casse la réponse (System.IO.InvalidDataException « longueur du bloc... »). Les réponses JSON ici
+    // sont petites, l'absence de compression n'a pas d'impact sensible.
+    public static string LireTexte(string adresse, int delai)
+    {
+        HttpWebRequest requete = (HttpWebRequest)WebRequest.Create(adresse);
+        requete.Timeout = delai;
+        requete.ReadWriteTimeout = delai;
+        requete.UserAgent = "Tamia";
+        requete.AutomaticDecompression = DecompressionMethods.None;
+        requete.Proxy = WebRequest.GetSystemWebProxy();
+        requete.Proxy.Credentials = CredentialCache.DefaultCredentials;
+        using (HttpWebResponse reponse = (HttpWebResponse)requete.GetResponse())
+        using (StreamReader lecteur = new StreamReader(reponse.GetResponseStream(), Encoding.UTF8))
+            return lecteur.ReadToEnd();
+    }
+
+    // La cause en langage simple, pour un service qui n'est pas Google (météo).
+    public static string DecrireService(Exception ex)
+    {
+        WebException we = ex as WebException;
+        if (we == null) return Lang.T("réponse illisible", "unreadable answer", "respuesta ilegible");
+        HttpWebResponse reponse = we.Response as HttpWebResponse;
+        if (reponse != null)
+        {
+            if ((int)reponse.StatusCode == 407) return Lang.T("le proxy refuse la connexion", "the proxy refuses the connection", "el proxy rechaza la conexión");
+            return Lang.T("erreur HTTP ", "HTTP error ", "error HTTP ") + (int)reponse.StatusCode;
+        }
+        if (we.Status == WebExceptionStatus.Timeout) return Lang.T("délai dépassé", "timed out", "tiempo agotado");
+        return Lang.T("service injoignable (proxy ?)", "service unreachable (proxy?)", "servicio inaccesible (¿proxy?)");
     }
 
     public static bool EstPublique(string adresse)
@@ -2021,8 +2825,247 @@ class Tibias
     }
 }
 
+// ---------- Météo (Open-Meteo : gratuit, sans clé ni compte) ----------
+class Prevision { public DateTime Jour; public int Code; public double Min, Max; }
+
+class Lieu
+{
+    public string Nom = "", Region = "", Pays = "";
+    public double Lat, Lon;
+    public string Libelle
+    {
+        get
+        {
+            string s = Nom;
+            if (Region.Length > 0 && Region != Nom) s += ", " + Region;
+            if (Pays.Length > 0) s += " (" + Pays + ")";
+            return s;
+        }
+    }
+}
+
+class EtatMeteo
+{
+    public string Ville = "", Erreur;
+    public double Lat, Lon, Temp, Vent;
+    public int Code, Version;
+    public bool Jour = true, Chargement;
+    public List<Prevision> Previsions = new List<Prevision>();
+    public DateTime MiseAJour = DateTime.MinValue, Prochaine = DateTime.MinValue;
+
+    public bool Configuree { get { return Ville.Length > 0; } }
+    public bool Pret { get { return MiseAJour != DateTime.MinValue; } }
+
+    // Nouvelle ville : on oublie tout ; Version permet d'ignorer la réponse d'une requête partie avant le changement.
+    public void Choisir(string ville, double lat, double lon)
+    {
+        Ville = ville; Lat = lat; Lon = lon;
+        Version++;
+        Chargement = false;
+        MiseAJour = DateTime.MinValue; Prochaine = DateTime.MinValue;
+        Erreur = null;
+        Previsions = new List<Prevision>();
+    }
+
+    public string Adresse()
+    {
+        return "https://api.open-meteo.com/v1/forecast?latitude=" + Lat.ToString("0.####", CultureInfo.InvariantCulture)
+            + "&longitude=" + Lon.ToString("0.####", CultureInfo.InvariantCulture)
+            + "&current=temperature_2m,weather_code,is_day,wind_speed_10m"
+            + "&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=3";
+    }
+
+    static double Nombre(object o) { return o == null ? 0 : Convert.ToDouble(o, CultureInfo.InvariantCulture); }
+
+    static string Texte(IDictionary<string, object> d, string cle)
+    {
+        object v;
+        return d.TryGetValue(cle, out v) && v != null ? v.ToString() : "";
+    }
+
+    static List<object> Liste(object o)
+    {
+        List<object> l = new List<object>();
+        foreach (object x in (System.Collections.IEnumerable)o) l.Add(x);
+        return l;
+    }
+
+    public void Lire(string json)
+    {
+        IDictionary<string, object> racine = (IDictionary<string, object>)new JavaScriptSerializer().DeserializeObject(json);
+        IDictionary<string, object> now = (IDictionary<string, object>)racine["current"];
+        IDictionary<string, object> jours = (IDictionary<string, object>)racine["daily"];
+        List<object> dates = Liste(jours["time"]), codes = Liste(jours["weather_code"]), mini = Liste(jours["temperature_2m_min"]), maxi = Liste(jours["temperature_2m_max"]);
+        List<Prevision> liste = new List<Prevision>();
+        for (int i = 0; i < dates.Count && i < codes.Count && i < mini.Count && i < maxi.Count; i++)
+        {
+            Prevision p = new Prevision();
+            p.Jour = DateTime.ParseExact((string)dates[i], "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            p.Code = (int)Math.Round(Nombre(codes[i]));
+            p.Min = Nombre(mini[i]);
+            p.Max = Nombre(maxi[i]);
+            liste.Add(p);
+        }
+        Temp = Nombre(now["temperature_2m"]);
+        Vent = Nombre(now["wind_speed_10m"]);
+        Code = (int)Math.Round(Nombre(now["weather_code"]));
+        Jour = Nombre(now["is_day"]) > 0;
+        Previsions = liste;
+        MiseAJour = DateTime.Now;
+    }
+
+    // Recherche d'une ville par son nom (API de géocodage d'Open-Meteo).
+    public static List<Lieu> Chercher(string nom)
+    {
+        string langue = Lang.Code == 1 ? "en" : Lang.Code == 2 ? "es" : "fr";
+        string json = Telechargement.LireTexte("https://geocoding-api.open-meteo.com/v1/search?name=" + Uri.EscapeDataString(nom) + "&count=8&language=" + langue + "&format=json", 10000);
+        IDictionary<string, object> racine = (IDictionary<string, object>)new JavaScriptSerializer().DeserializeObject(json);
+        List<Lieu> lieux = new List<Lieu>();
+        object brut;
+        if (!racine.TryGetValue("results", out brut) || brut == null) return lieux;
+        foreach (object o in Liste(brut))
+        {
+            IDictionary<string, object> d = (IDictionary<string, object>)o;
+            Lieu l = new Lieu();
+            l.Nom = Texte(d, "name"); l.Region = Texte(d, "admin1"); l.Pays = Texte(d, "country");
+            l.Lat = Nombre(d["latitude"]); l.Lon = Nombre(d["longitude"]);
+            if (l.Nom.Length > 0) lieux.Add(l);
+        }
+        return lieux;
+    }
+}
+
+// ---------- Minuteur pomodoro : 25 min de travail, 5 min de pause, 15 min de pause longue toutes les 4 séances ----------
+enum PhaseMin { Arret, Travail, Pause, PauseLongue }
+
+class Minuteur
+{
+    public const int Travail = 25, Courte = 5, Longue = 15;
+    public PhaseMin Phase = PhaseMin.Arret;
+    public bool EnCours;       // le compte à rebours avance
+    public int Cycle = 1;      // numéro de la séance de travail, de 1 à 4
+    DateTime fin;
+    TimeSpan reste = TimeSpan.Zero;
+
+    public bool Actif { get { return Phase != PhaseMin.Arret; } }
+
+    public TimeSpan Restant
+    {
+        get
+        {
+            if (!EnCours) return reste;
+            TimeSpan t = fin - DateTime.Now;
+            return t < TimeSpan.Zero ? TimeSpan.Zero : t;
+        }
+    }
+
+    public TimeSpan DureePhase
+    {
+        get { return TimeSpan.FromMinutes(Phase == PhaseMin.Travail ? Travail : Phase == PhaseMin.Pause ? Courte : Longue); }
+    }
+
+    // Arrêté : lance la séance 1. En pause : reprend là où il s'était arrêté.
+    public void Demarrer()
+    {
+        if (Phase == PhaseMin.Arret) { Phase = PhaseMin.Travail; Cycle = 1; reste = DureePhase; }
+        fin = DateTime.Now + reste;
+        EnCours = true;
+    }
+
+    public void Pause()
+    {
+        if (!EnCours) return;
+        reste = Restant;
+        EnCours = false;
+    }
+
+    public void Raz() { Phase = PhaseMin.Arret; EnCours = false; Cycle = 1; reste = TimeSpan.Zero; }
+
+    public void Passer() { if (Actif) Suivante(); }
+
+    void Suivante()
+    {
+        if (Phase == PhaseMin.Travail) Phase = Cycle >= 4 ? PhaseMin.PauseLongue : PhaseMin.Pause;
+        else
+        {
+            Cycle = Phase == PhaseMin.PauseLongue ? 1 : Cycle + 1;
+            Phase = PhaseMin.Travail;
+        }
+        reste = DureePhase;
+        fin = DateTime.Now + reste;
+        EnCours = true;
+    }
+
+    // Appelée chaque seconde. Renvoie la phase qui commence quand la précédente vient de finir, sinon Arret.
+    public PhaseMin Tic()
+    {
+        if (!EnCours || DateTime.Now < fin) return PhaseMin.Arret;
+        Suivante();
+        return Phase;
+    }
+}
+
 // ---------- Le widget ----------
-enum Module { Musique = 0, Agenda = 1, Tibias = 2 }
+enum Module { Musique = 0, Agenda = 1, Tibias = 2, Meteo = 3, Minuteur = 4, Notes = 5 }
+
+// ---------- Carnet : un seul fichier texte dans %APPDATA%\WidgetBureau ----------
+static class Carnet
+{
+    public static readonly string Fichier = Path.Combine(Dossiers.Bureau, "notes.txt");
+
+    // Renvoie null si le fichier existe mais ne se lit pas : on ne doit jamais l'écraser dans ce cas.
+    public static string Lire()
+    {
+        try { return File.Exists(Fichier) ? File.ReadAllText(Fichier, Encoding.UTF8) : ""; }
+        catch { return null; }
+    }
+
+    // Écriture en deux temps : un plantage au milieu ne laisse pas un carnet tronqué.
+    public static void Ecrire(string texte)
+    {
+        Directory.CreateDirectory(Dossiers.Bureau);
+        string temporaire = Fichier + ".tmp";
+        File.WriteAllText(temporaire, texte, new UTF8Encoding(false));
+        if (File.Exists(Fichier)) File.Replace(temporaire, Fichier, null);
+        else File.Move(temporaire, Fichier);
+    }
+}
+
+// Fenêtre qui porte la zone de saisie : la fenêtre du widget est dessinée pixel par pixel et ne peut pas contenir de contrôle.
+class FenetreCarnet : Form
+{
+    public readonly TextBox Saisie = new TextBox();
+
+    public FenetreCarnet()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ShowInTaskbar = false;
+        Padding = new Padding(1);
+        Saisie.Multiline = true;
+        Saisie.AcceptsReturn = true;
+        Saisie.AcceptsTab = false;
+        Saisie.WordWrap = true;
+        Saisie.ScrollBars = ScrollBars.Vertical;
+        Saisie.BorderStyle = BorderStyle.None;
+        Saisie.Font = new Font("Segoe UI", 9f);
+        Saisie.Dock = DockStyle.Fill;
+        Controls.Add(Saisie);
+    }
+
+    // L'ouverture au survol ne doit pas voler le clavier ; le premier clic dans la zone, lui, l'active.
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW : ni barre des tâches ni Alt+Tab
+            return cp;
+        }
+    }
+}
 enum Expression { Repos, Musique, Dort, Alerte, Parle }
 
 // Ce que dit le tamia : une file de courts messages, un seul affiché à la fois.
@@ -2101,19 +3144,22 @@ class Widget : Form
 
     public event Action<Commande> CommandeMusique;
     public event Action<DateTime> OuvrirJour;
-    public event Action AjouterAgenda, OuvrirReglagesTibias;
+    public event Action AjouterAgenda, OuvrirReglagesTibias, ChoisirVille;
 
     readonly float k;
     readonly Reglages reglages;
     readonly EtatMusique musique;
     readonly EtatAgenda agenda;
     readonly Tibias tibias;
+    readonly EtatMeteo meteo;
+    readonly Minuteur minuteur;
     public readonly Parole parole = new Parole();
     readonly Font fTitre = new Font("Segoe UI Semibold", 10.5f);
     readonly Font fTexte = new Font("Segoe UI", 9f);
     readonly Font fGras = new Font("Segoe UI Semibold", 9f);
     readonly Font fPetit = new Font("Segoe UI", 8f);
     readonly Font fGrand = new Font("Segoe UI Semibold", 14f);
+    readonly Font fMinuteur = new Font("Segoe UI Semibold", 26f);
     readonly Font fTuile = new Font("Segoe UI Semibold", 8.5f);
     readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer();
     readonly System.Windows.Forms.Timer survolTimer = new System.Windows.Forms.Timer();
@@ -2132,13 +3178,18 @@ class Widget : Form
     DateTime debutSurvol = DateTime.MinValue, finSurvol = DateTime.MinValue;
     Point? departGlisser;
     Point origine = Point.Empty; // décalage des zones de clic quand on dessine le corps de la bulle à part
+    FenetreCarnet carnet;                       // zone de saisie du bloc-notes, posée par-dessus la bulle
+    Rectangle zoneNotes = Rectangle.Empty;      // emplacement du bloc-notes dans la fenêtre, mis à jour à chaque rendu
+    string notesEnregistrees = "", erreurNotes; // dernier texte écrit sur disque ; dernière erreur d'écriture
+    bool notesIllisibles;
+    readonly System.Windows.Forms.Timer sauvegardeNotes = new System.Windows.Forms.Timer();
 
     public bool MenuOuvert;
     public Module? ModuleTemporaire; // l'alerte tibias affiche son module sans changer ton choix
 
-    public Widget(float echelle, Reglages r, EtatMusique m, EtatAgenda a, Tibias t)
+    public Widget(float echelle, Reglages r, EtatMusique m, EtatAgenda a, Tibias t, EtatMeteo me, Minuteur mn)
     {
-        k = echelle; reglages = r; musique = m; agenda = a; tibias = t;
+        k = echelle; reglages = r; musique = m; agenda = a; tibias = t; meteo = me; minuteur = mn;
         Bitmap mb = new Bitmap(1, 1);
         mb.SetResolution(96f * k, 96f * k);
         mes = Graphics.FromImage(mb);
@@ -2155,6 +3206,8 @@ class Widget : Form
         survolTimer.Interval = 80;
         survolTimer.Tick += delegate { Survol(); };
         survolTimer.Start();
+        sauvegardeNotes.Interval = 4000;
+        sauvegardeNotes.Tick += delegate { sauvegardeNotes.Stop(); EnregistrerNotes(); };
     }
 
     int Px(double v) { return (int)Math.Round(v * k); }
@@ -2293,11 +3346,12 @@ class Widget : Form
         Color c;
         ResumePilule(ModulePilule, out principal, out secondaire, out c);
         bool uneLigne = TailleBuddy < Px(48);
-        string cle = principal + "|" + secondaire + "|" + uneLigne;
+        string cle = principal + "|" + secondaire + "|" + uneLigne + "|" + minuteur.Actif;
         if (cle != cleLargeur)
         {
             cleLargeur = cle;
             int w = uneLigne ? Mesure(principal, fGras) + Px(6) + Mesure(secondaire, fTexte) : Math.Max(Mesure(principal, fTitre), Mesure(secondaire, fTexte));
+            if (minuteur.Actif) w += Mesure("00:00", fGras) + Px(32);
             int maxi = Math.Max(Px(BulleReduite), Screen.PrimaryScreen.Bounds.Width / 3);
             largeurCache = Math.Max(Px(BulleReduite), Math.Min(w + Px(30), maxi));
         }
@@ -2389,14 +3443,15 @@ class Widget : Form
     // ---------- Carrousel : une page à la fois dans la bulle dépliée ----------
     List<Module> Pages()
     {
-        List<Module> l = new List<Module> { Module.Musique, Module.Agenda };
+        List<Module> l = new List<Module> { Module.Musique, Module.Agenda, Module.Meteo, Module.Minuteur, Module.Notes };
         if (tibias.ExercicesActifs) l.Add(Module.Tibias);
         return l;
     }
 
     static string NomModule(Module m)
     {
-        return m == Module.Musique ? Lang.T("Musique", "Music", "Música") : m == Module.Agenda ? Lang.T("Agenda", "Calendar", "Agenda") : "Tibias";
+        return m == Module.Musique ? Lang.T("Musique", "Music", "Música") : m == Module.Agenda ? Lang.T("Agenda", "Calendar", "Agenda")
+            : m == Module.Meteo ? Lang.T("Météo", "Weather", "Tiempo") : m == Module.Minuteur ? "Pomodoro" : m == Module.Notes ? Lang.T("Notes", "Notes", "Notas") : "Tibias";
     }
 
     void AllerA(int pas)
@@ -2419,6 +3474,12 @@ class Widget : Form
                 y = ModuleAgenda(g, y);
                 parJour = MaxParJour;
                 return y;
+            case Module.Meteo:
+                return ModuleMeteo(g, y);
+            case Module.Minuteur:
+                return ModuleMinuteur(g, y);
+            case Module.Notes:
+                return ModuleNotes(g, y);
             case Module.Tibias:
                 return ModuleTibias(g, y);
             default:
@@ -2628,7 +3689,7 @@ class Widget : Form
     {
         if (d == null || !IsHandleCreated) return false;
         Point p = PointToClient(Cursor.Position);
-        return d.Buddy.Contains(p) || d.Bulle.Contains(p);
+        return d.Buddy.Contains(p) || d.Bulle.Contains(p) || (carnet != null && carnet.Visible && carnet.Bounds.Contains(Cursor.Position));
     }
 
     void Animer()
@@ -2822,6 +3883,7 @@ class Widget : Form
         zonesEnCours = new List<Zone>();
         Bitmap contenu = Tampon(ref tCont, W, H, PixelFormat.Format32bppRgb);
         Bitmap masque = Tampon(ref tMasque, W, H, PixelFormat.Format32bppArgb);
+        zoneNotes = Rectangle.Empty;
         using (Graphics g = Graphics.FromImage(contenu)) Dessiner(g, dd);
         using (Graphics gm = Graphics.FromImage(masque))
         {
@@ -2877,6 +3939,7 @@ class Widget : Form
             }
         }
         finally { rendu = false; }
+        SynchroNotes();
     }
 
     // Formes pleines : bulle arrondie, queue vers le buddy, carré arrondi du buddy (masque seulement).
@@ -2922,6 +3985,7 @@ class Widget : Form
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         Formes(g, dd, false);
+        if (FondMeteo) Dessin.FondMeteo(g, dd.Bulle, dd.Rangee, meteo.Code, meteo.Jour, couleurs.Discret, k, LargeurBadgeMin());
         Dessin.Buddy(g, dd.Buddy, HumeurTamia, Temps, tuileMusique, animations, Rythme());
         Rangee(g, dd);
         if (dd.Corps.Height > 0)
@@ -2933,6 +3997,12 @@ class Widget : Form
                 gc.SmoothingMode = SmoothingMode.AntiAlias;
                 gc.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 gc.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                if (FondMeteo)
+                {
+                    gc.TranslateTransform(-dd.Corps.X, -dd.Corps.Y); // le fond continue d'un bitmap à l'autre
+                    Dessin.FondMeteo(gc, dd.Bulle, dd.Rangee, meteo.Code, meteo.Jour, couleurs.Discret, k, LargeurBadgeMin());
+                    gc.ResetTransform();
+                }
                 origine = dd.Corps.Location;
                 Corps(gc, Px(6));
                 origine = Point.Empty;
@@ -2977,6 +4047,13 @@ class Widget : Form
         }
     }
 
+    // Largeur réservée à droite de l'en-tête par la pastille du pomodoro (0 si le minuteur est arrêté).
+    // Sert aussi à décaler le petit pictogramme météo du fond de bulle, pour qu'il ne se fasse pas recouvrir par la pastille.
+    int LargeurBadgeMin()
+    {
+        return !minuteur.Actif ? 0 : Mesure("00:00", fGras) + Px(24) + Px(8);
+    }
+
     // La ligne toujours visible de la bulle : le morceau en cours (titre, artiste). Un clic dessus ou sur le buddy fait réciter le tamia.
     void Rangee(Graphics g, Dispo dd)
     {
@@ -2985,6 +4062,17 @@ class Widget : Form
         Color cp;
         ResumePilule(ModulePilule, out principal, out secondaire, out cp);
         int x = r.X + Px(14), fin = r.Right - Px(12);
+        if (minuteur.Actif)
+        {
+            // Le temps restant du pomodoro, dans une pastille à droite de l'en-tête.
+            int bw = Mesure("00:00", fGras) + Px(24);
+            Rectangle br = new Rectangle(fin - bw, r.Y + (r.Height - Px(22)) / 2, bw, Px(22));
+            Color cph = CouleurPhase;
+            Dessin.Remplir(g, br, Px(11), Color.FromArgb(48, cph));
+            Txt(g, TempsMinuteur(minuteur.Restant), fGras, br, minuteur.EnCours ? cph : couleurs.Discret, Centre);
+            AjouterZone(br, "badge-min", null, NomPhase(minuteur.Phase));
+            fin = br.X - Px(8);
+        }
         if (dd.Buddy.Height < Px(48))
         {
             int lp = Mesure(principal, fGras);
@@ -3156,6 +4244,204 @@ class Widget : Form
         return r.Bottom;
     }
 
+    // ---------- Module météo ----------
+    bool FondMeteo { get { return meteo.Pret && reglages.Oui("Meteo.Fond", true); } }
+
+    static string MajusculeInitiale(string s) { return s.Length == 0 ? s : char.ToUpper(s[0], Lang.Culture) + s.Substring(1); }
+
+    int ModuleMeteo(Graphics g, int y)
+    {
+        int x = Px(16), w = Px(Largeur) - Px(32);
+        if (!meteo.Configuree)
+        {
+            Rectangle r = new Rectangle(Px(10), y, Px(Largeur) - Px(20), Px(46));
+            if (g != null)
+            {
+                if (zoneSurvolee == "meteo-ville") Dessin.Remplir(g, r, Px(6), couleurs.Surligne);
+                Txt(g, Lang.T("Choisir ta ville", "Choose your city", "Elige tu ciudad"), fGras, new Rectangle(x, r.Y + Px(5), w, Px(18)), couleurs.Texte, LigneEllipse);
+                Txt(g, Lang.T("La météo vient d'Open-Meteo, sans compte.", "The weather comes from Open-Meteo, no account needed.", "El tiempo viene de Open-Meteo, sin cuenta."), fPetit, new Rectangle(x, r.Y + Px(24), w, Px(16)), couleurs.Discret, LigneEllipse);
+                AjouterZone(r, "meteo-ville", () => { if (ChoisirVille != null) ChoisirVille(); }, null);
+            }
+            return r.Bottom + Px(2);
+        }
+        if (!meteo.Pret)
+        {
+            string message = meteo.Erreur != null
+                ? Lang.T("Météo indisponible : ", "Weather unavailable: ", "Tiempo no disponible: ") + meteo.Erreur
+                    + Lang.T(". Nouvel essai dans quelques minutes.", ". Trying again in a few minutes.", ". Nuevo intento en unos minutos.")
+                : Lang.T("Chargement de la météo…", "Loading weather…", "Cargando el tiempo…");
+            y += Paragraphe(g, message, fTexte, x, y, w, meteo.Erreur != null ? couleurs.Erreur : couleurs.Discret) + Px(6);
+            return y;
+        }
+        int hIcone = Px(48);
+        if (g != null)
+        {
+            Dessin.Meteo(g, new RectangleF(x, y, hIcone, hIcone), meteo.Code, meteo.Jour, couleurs.Discret, 235);
+            Txt(g, ((int)Math.Round(meteo.Temp)) + "°", fGrand, new Rectangle(x + Px(58), y, Px(70), Px(30)), couleurs.Texte, Ligne);
+            Txt(g, Dessin.DecrireMeteo(meteo.Code), fTexte, new Rectangle(x + Px(58), y + Px(28), w - Px(58), Px(20)), couleurs.Discret, LigneEllipse);
+            Txt(g, meteo.Ville, fGras, new Rectangle(x + Px(128), y, w - Px(128), Px(22)), couleurs.Texte, LigneEllipse | TextFormatFlags.Right);
+            Txt(g, Lang.T("Vent ", "Wind ", "Viento ") + (int)Math.Round(meteo.Vent) + " km/h", fPetit, new Rectangle(x + Px(128), y + Px(22), w - Px(128), Px(18)), couleurs.Discret, LigneEllipse | TextFormatFlags.Right);
+        }
+        y += hIcone + Px(8);
+        for (int i = 0; i < meteo.Previsions.Count && i < 3; i++)
+        {
+            Prevision p = meteo.Previsions[i];
+            if (g != null)
+            {
+                string jour = i == 0 ? Lang.T("Aujourd'hui", "Today", "Hoy") : i == 1 ? Lang.T("Demain", "Tomorrow", "Mañana") : MajusculeInitiale(p.Jour.ToString("dddd", Lang.Culture));
+                Txt(g, jour, fTexte, new Rectangle(x, y, Px(120), Px(24)), couleurs.Texte, LigneEllipse);
+                Dessin.Meteo(g, new RectangleF(x + Px(130), y + Px(3), Px(18), Px(18)), p.Code, true, couleurs.Discret, 235);
+                Txt(g, ((int)Math.Round(p.Min)) + "° / " + ((int)Math.Round(p.Max)) + "°", fTexte, new Rectangle(x + Px(160), y, w - Px(160), Px(24)), couleurs.Discret, Ligne | TextFormatFlags.Right);
+            }
+            y += Px(24);
+        }
+        Rectangle rv = new Rectangle(Px(10), y + Px(2), Px(Largeur) - Px(20), Px(22));
+        if (g != null)
+        {
+            if (zoneSurvolee == "meteo-ville") Dessin.Remplir(g, rv, Px(5), couleurs.Surligne);
+            Txt(g, Lang.T("Changer de ville…", "Change city…", "Cambiar de ciudad…"), fPetit, new Rectangle(x, rv.Y, w, rv.Height), couleurs.Discret, Ligne);
+            AjouterZone(rv, "meteo-ville", () => { if (ChoisirVille != null) ChoisirVille(); }, null);
+        }
+        return rv.Bottom + Px(4);
+    }
+
+    // ---------- Module bloc-notes ----------
+    // La page ne dessine que son cadre et une ligne d'aide : la saisie est une vraie zone de texte posée par-dessus.
+    int ModuleNotes(Graphics g, int y)
+    {
+        Rectangle zone = new Rectangle(Px(12), y, Px(Largeur) - Px(24), Px(150));
+        if (g != null)
+        {
+            zoneNotes = new Rectangle(zone.X + origine.X, zone.Y + origine.Y, zone.Width, zone.Height);
+            string aide = erreurNotes != null ? erreurNotes
+                : Lang.T("Enregistré tout seul quand tu quittes la bulle.", "Saved automatically when you leave the bubble.", "Se guarda solo al salir de la burbuja.");
+            Txt(g, aide, fPetit, new Rectangle(zone.X, zone.Bottom + Px(4), zone.Width, Px(18)), erreurNotes != null ? couleurs.Erreur : couleurs.Discret, LigneEllipse);
+        }
+        return zone.Bottom + Px(28);
+    }
+
+    static Color Opaque(Color c) { return Color.FromArgb(255, c.R, c.G, c.B); }
+
+    // Montre la zone de saisie quand la page Notes est dépliée ; la cache et enregistre sinon.
+    void SynchroNotes()
+    {
+        bool voulu = deplie && Page == Module.Notes && !zoneNotes.IsEmpty && d != null && Visible && !IsDisposed;
+        if (voulu)
+        {
+            if (carnet == null) CreerCarnet();
+            carnet.BackColor = Opaque(couleurs.Bordure);
+            carnet.Saisie.BackColor = Opaque(couleurs.Fond);
+            carnet.Saisie.ForeColor = Opaque(couleurs.Texte);
+            Rectangle r = new Rectangle(d.Fenetre.X + zoneNotes.X, d.Fenetre.Y + zoneNotes.Y, zoneNotes.Width, zoneNotes.Height);
+            if (carnet.Bounds != r) carnet.Bounds = r;
+            if (!carnet.Visible) carnet.Show(this); // détenue par le widget : elle reste au-dessus de lui
+        }
+        else if (carnet != null && carnet.Visible)
+        {
+            EnregistrerNotes();
+            carnet.Hide();
+        }
+    }
+
+    void CreerCarnet()
+    {
+        carnet = new FenetreCarnet();
+        string texte = Carnet.Lire();
+        if (texte == null)
+        {
+            // Le fichier existe mais ne se lit pas : on le laisse intact et on bloque la saisie plutôt que de l'écraser.
+            notesIllisibles = true;
+            erreurNotes = Lang.T("Carnet illisible : le fichier notes.txt est verrouillé ou protégé. Ferme le programme qui l'utilise, puis rouvre la bulle.",
+                "Notebook unreadable: notes.txt is locked or protected. Close the program that uses it, then reopen the bubble.",
+                "Cuaderno ilegible: notes.txt está bloqueado o protegido. Cierra el programa que lo usa y reabre la burbuja.");
+            texte = "";
+            carnet.Saisie.ReadOnly = true;
+        }
+        notesEnregistrees = texte;
+        carnet.Saisie.Text = texte;
+        carnet.Saisie.SelectionStart = texte.Length;
+        carnet.Saisie.TextChanged += delegate { sauvegardeNotes.Stop(); sauvegardeNotes.Start(); }; // enregistre 4 s après la dernière frappe
+    }
+
+    public void EnregistrerNotes()
+    {
+        sauvegardeNotes.Stop();
+        if (carnet == null || notesIllisibles) return;
+        string texte = carnet.Saisie.Text;
+        if (texte == notesEnregistrees) return;
+        try
+        {
+            Carnet.Ecrire(texte);
+            notesEnregistrees = texte;
+            erreurNotes = null;
+        }
+        catch
+        {
+            erreurNotes = Lang.T("Notes non enregistrées : le disque ou le dossier est inaccessible. Libère de la place ou vérifie les droits de %APPDATA%.",
+                "Notes not saved: the disk or the folder is not reachable. Free some space or check the rights on %APPDATA%.",
+                "Notas sin guardar: el disco o la carpeta no es accesible. Libera espacio o revisa los permisos de %APPDATA%.");
+            parole.Forcer(Lang.T("Je n'arrive pas à enregistrer tes notes. Réessaie dans un instant.", "I cannot save your notes. Try again in a moment.", "No puedo guardar tus notas. Inténtalo de nuevo en un momento."), 8000);
+        }
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (!Visible && carnet != null && carnet.Visible) { EnregistrerNotes(); carnet.Hide(); }
+    }
+
+    // ---------- Module minuteur (pomodoro) ----------
+    string NomPhase(PhaseMin p)
+    {
+        return p == PhaseMin.Travail ? Lang.T("Travail", "Focus", "Trabajo") : p == PhaseMin.Pause ? Lang.T("Pause", "Break", "Descanso")
+            : p == PhaseMin.PauseLongue ? Lang.T("Pause longue", "Long break", "Descanso largo") : Lang.T("Prêt", "Ready", "Listo");
+    }
+
+    Color CouleurPhase { get { return minuteur.Phase == PhaseMin.Travail ? Color.FromArgb(229, 83, 61) : Palette.Sarcelle; } }
+
+    static string TempsMinuteur(TimeSpan t)
+    {
+        int s = (int)Math.Ceiling(t.TotalSeconds);
+        if (s < 0) s = 0;
+        return (s / 60) + ":" + (s % 60).ToString("00");
+    }
+
+    int ModuleMinuteur(Graphics g, int y)
+    {
+        int x = Px(16), w = Px(Largeur) - Px(32);
+        bool actif = minuteur.Actif;
+        TimeSpan reste = actif ? minuteur.Restant : TimeSpan.FromMinutes(Minuteur.Travail);
+        Color c = actif ? CouleurPhase : couleurs.Discret;
+        if (g != null)
+        {
+            Txt(g, TempsMinuteur(reste), fMinuteur, new Rectangle(x, y, w, Px(48)), actif ? couleurs.Texte : couleurs.Discret, Centre);
+            string detail = NomPhase(minuteur.Phase);
+            if (actif && minuteur.Phase == PhaseMin.Travail) detail += Lang.T(" · séance ", " · session ", " · sesión ") + minuteur.Cycle + "/4";
+            if (actif && !minuteur.EnCours) detail += Lang.T(" · en pause", " · paused", " · en pausa");
+            Txt(g, detail, fTexte, new Rectangle(x, y + Px(48), w, Px(20)), c, Centre);
+            Rectangle barre = new Rectangle(x, y + Px(74), w, Px(4));
+            Dessin.Remplir(g, barre, Px(2), couleurs.Bordure);
+            if (actif)
+            {
+                double fait = 1 - reste.TotalSeconds / minuteur.DureePhase.TotalSeconds;
+                int largeur = (int)(barre.Width * Math.Max(0, Math.Min(1, fait)));
+                if (largeur >= Px(4)) Dessin.Remplir(g, new Rectangle(barre.X, barre.Y, largeur, barre.Height), Px(2), c);
+            }
+        }
+        y += Px(88);
+        List<BoutonDef> b = new List<BoutonDef>();
+        if (!actif) b.Add(Def(Lang.T("Démarrer", "Start", "Iniciar"), 0, "min-go", minuteur.Demarrer, Lang.T("25 minutes de travail", "25 minutes of focus", "25 minutos de trabajo")));
+        else
+        {
+            if (minuteur.EnCours) b.Add(Def(Lang.T("Pause", "Pause", "Pausa"), 1, "min-pause", minuteur.Pause, null));
+            else b.Add(Def(Lang.T("Reprendre", "Resume", "Reanudar"), 0, "min-go", minuteur.Demarrer, null));
+            b.Add(Def(Lang.T("Passer", "Skip", "Saltar"), 1, "min-skip", minuteur.Passer, Lang.T("Passer à la phase suivante", "Go to the next phase", "Pasar a la fase siguiente")));
+            b.Add(Def(Lang.T("Remettre à zéro", "Reset", "Reiniciar"), 2, "min-raz", minuteur.Raz, null));
+        }
+        y = Boutons(g, y, b);
+        return y + Px(6);
+    }
+
     // ---------- Module tibias ----------
     int ModuleTibias(Graphics g, int y)
     {
@@ -3250,6 +4536,98 @@ class Widget : Form
         if (g != null) using (SolidBrush b = new SolidBrush(couleur)) g.FillEllipse(b, x, y + Px(5), d, d);
         int h = Paragraphe(g, texte, fTexte, x + Px(16), y, Px(Largeur) - Px(32) - Px(16), couleurs.Texte);
         return y + Math.Max(h, Px(18)) + Px(6);
+    }
+}
+
+// ---------- Fenêtre de choix de la ville (météo) ----------
+class FenetreVille : Form
+{
+    readonly TextBox saisie = new TextBox();
+    readonly ListBox liste = new ListBox();
+    readonly Label etat = new Label();
+    readonly Button ok = new Button(), chercher = new Button();
+    List<Lieu> lieux = new List<Lieu>();
+    readonly float k;
+    public Lieu Choix;
+
+    int Px(double v) { return (int)Math.Round(v * k); }
+
+    public FenetreVille(float echelle, string actuelle)
+    {
+        k = echelle;
+        Text = Lang.T("Choisir une ville", "Choose a city", "Elegir una ciudad");
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        TopMost = true;
+        StartPosition = FormStartPosition.CenterScreen;
+        Font = new Font("Segoe UI", 9f);
+        ClientSize = new Size(Px(420), Px(300));
+
+        Label aide = new Label();
+        aide.Text = Lang.T("Écris le nom de ta ville, puis clique sur Rechercher. Ce nom est envoyé à Open-Meteo, un service gratuit, pour trouver ses coordonnées.",
+            "Type the name of your city, then click Search. The name is sent to Open-Meteo, a free service, to find its coordinates.",
+            "Escribe el nombre de tu ciudad y pulsa Buscar. El nombre se envía a Open-Meteo, un servicio gratuito, para hallar sus coordenadas.");
+        aide.SetBounds(Px(16), Px(12), Px(388), Px(44));
+        saisie.SetBounds(Px(16), Px(62), Px(290), Px(24));
+        saisie.Text = actuelle;
+        chercher.Text = Lang.T("Rechercher", "Search", "Buscar");
+        chercher.SetBounds(Px(314), Px(60), Px(90), Px(28));
+        liste.SetBounds(Px(16), Px(98), Px(388), Px(120));
+        etat.ForeColor = SystemColors.GrayText;
+        etat.SetBounds(Px(16), Px(222), Px(388), Px(34));
+        ok.Text = Lang.T("Choisir", "Choose", "Elegir");
+        ok.Enabled = false;
+        ok.SetBounds(Px(224), Px(262), Px(84), Px(28));
+        Button annuler = new Button();
+        annuler.Text = Lang.T("Annuler", "Cancel", "Cancelar");
+        annuler.DialogResult = DialogResult.Cancel;
+        annuler.SetBounds(Px(320), Px(262), Px(84), Px(28));
+
+        chercher.Click += delegate { Chercher(); };
+        liste.SelectedIndexChanged += delegate { ok.Enabled = liste.SelectedIndex >= 0; };
+        liste.DoubleClick += delegate { Valider(); };
+        ok.Click += delegate { Valider(); };
+
+        Controls.AddRange(new Control[] { aide, saisie, chercher, liste, etat, ok, annuler });
+        AcceptButton = chercher;
+        CancelButton = annuler;
+    }
+
+    void Valider()
+    {
+        if (liste.SelectedIndex < 0 || liste.SelectedIndex >= lieux.Count) return;
+        Choix = lieux[liste.SelectedIndex];
+        DialogResult = DialogResult.OK;
+    }
+
+    void Chercher()
+    {
+        string nom = saisie.Text.Trim();
+        if (nom.Length < 2)
+        {
+            etat.Text = Lang.T("Écris au moins deux lettres du nom de la ville.", "Type at least two letters of the city name.", "Escribe al menos dos letras del nombre de la ciudad.");
+            return;
+        }
+        etat.Text = Lang.T("Recherche…", "Searching…", "Buscando…");
+        etat.Refresh();
+        Cursor = Cursors.WaitCursor;
+        try
+        {
+            lieux = EtatMeteo.Chercher(nom);
+            liste.Items.Clear();
+            foreach (Lieu l in lieux) liste.Items.Add(l.Libelle);
+            if (lieux.Count == 0)
+                etat.Text = Lang.T("Aucune ville trouvée. Vérifie l'orthographe ou essaie un nom plus court.", "No city found. Check the spelling or try a shorter name.", "No se encontró ninguna ciudad. Revisa la ortografía o prueba un nombre más corto.");
+            else { etat.Text = ""; liste.SelectedIndex = 0; }
+        }
+        catch (Exception ex)
+        {
+            etat.Text = Lang.T("Recherche impossible : ", "Search failed: ", "Búsqueda imposible: ") + Telechargement.DecrireService(ex)
+                + Lang.T(". Réessaie dans un instant.", ". Try again in a moment.", ". Inténtalo de nuevo en un momento.");
+        }
+        finally { Cursor = Cursors.Default; }
     }
 }
 
@@ -3536,6 +4914,8 @@ class Appli : ApplicationContext
     readonly Reglages reglages = Reglages.Charger();
     readonly EtatMusique musique = new EtatMusique();
     readonly EtatAgenda agenda = new EtatAgenda();
+    readonly EtatMeteo meteo = new EtatMeteo();
+    readonly Minuteur minuteur = new Minuteur();
     readonly Tibias tibias;
     readonly Widget widget;
     readonly NotifyIcon icone = new NotifyIcon();
@@ -3556,9 +4936,13 @@ class Appli : ApplicationContext
         agenda.Agendas = Coffre.Charger();
         Lang.Choisir(reglages.Entier("Langue", 0));
         string espece = reglages.Texte("Buddy.Espece", "tamia");
-        Dessin.Espece = espece == "patate" ? 1 : espece == "mesange" ? 2 : 0;
+        if (espece == "perso" && Dessin.ChargerPerso()) Dessin.Espece = Dessin.IndexPerso;
+        else Dessin.Espece = Math.Max(0, Array.IndexOf(Dessin.Cles, espece));
         tibias = new Tibias(reglages);
-        widget = new Widget(echelle, reglages, musique, agenda, tibias);
+        meteo.Ville = reglages.Texte("Meteo.Ville", "");
+        meteo.Lat = Reel(reglages.Texte("Meteo.Lat", "0"));
+        meteo.Lon = Reel(reglages.Texte("Meteo.Lon", "0"));
+        widget = new Widget(echelle, reglages, musique, agenda, tibias, meteo, minuteur);
         IntPtr creerHandle = widget.Handle; // nécessaire pour recevoir les résultats en arrière-plan
 
         ConstruireMenu();
@@ -3571,6 +4955,7 @@ class Appli : ApplicationContext
         };
         widget.OuvrirJour += OuvrirGoogleAgenda;
         widget.AjouterAgenda += AjouterAgenda;
+        widget.ChoisirVille += ChoisirVille;
         widget.OuvrirReglagesTibias += ReglagesTibias;
         widget.FormClosing += delegate (object o, FormClosingEventArgs e)
         {
@@ -3641,9 +5026,12 @@ class Appli : ApplicationContext
         }
         tibias.Tic();
         widget.Annonces();
+        PhaseMin debut = minuteur.Tic();
+        if (debut != PhaseMin.Arret) FinPhase(debut);
+        if (meteo.Configuree && !meteo.Chargement && DateTime.Now >= meteo.Prochaine) ActualiserMeteo();
         if (DateTime.Today != agenda.JourCharge && !agenda.Chargement) agenda.Prochaine = DateTime.MinValue; // minuit
         if (!agenda.Chargement && DateTime.Now >= agenda.Prochaine) ActualiserAgenda();
-        if (change || tibias.EnAttente || tics % 15 == 0) widget.Rafraichir();
+        if (change || tibias.EnAttente || minuteur.EnCours || tics % 15 == 0) widget.Rafraichir();
         MajIcone();
     }
 
@@ -3684,6 +5072,71 @@ class Appli : ApplicationContext
         Icon ancienne = icone.Icon;
         icone.Icon = Dessin.Icone(fond, tibias.EnAttente);
         if (ancienne != null) { Natif.DestroyIcon(ancienne.Handle); ancienne.Dispose(); }
+    }
+
+    // ---------- Météo et minuteur ----------
+    static double Reel(string s)
+    {
+        double v;
+        return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : 0;
+    }
+
+    void ActualiserMeteo()
+    {
+        if (meteo.Chargement || !meteo.Configuree) return;
+        meteo.Chargement = true;
+        int version = meteo.Version;
+        string adresse = meteo.Adresse();
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            string json = null, erreur = null;
+            try { json = Telechargement.LireTexte(adresse, 15000); }
+            catch (Exception ex) { erreur = Telechargement.DecrireService(ex); }
+            Executer(delegate
+            {
+                if (version != meteo.Version) return; // la ville a changé entre-temps : cette réponse ne la concerne plus
+                meteo.Chargement = false;
+                if (json != null)
+                {
+                    try { meteo.Lire(json); meteo.Erreur = null; meteo.Prochaine = DateTime.Now.AddMinutes(30); }
+                    catch { erreur = Lang.T("réponse illisible", "unreadable answer", "respuesta ilegible"); }
+                }
+                if (erreur != null) { meteo.Erreur = erreur; meteo.Prochaine = DateTime.Now.AddMinutes(5); }
+                widget.Rafraichir();
+            });
+        });
+    }
+
+    void ChoisirVille()
+    {
+        Natif.SetForegroundWindow(widget.Handle);
+        Lieu lieu;
+        using (FenetreVille fenetre = new FenetreVille(echelle, meteo.Ville))
+        {
+            fenetre.Shown += delegate { fenetre.Activate(); };
+            if (fenetre.ShowDialog() != DialogResult.OK || fenetre.Choix == null) return;
+            lieu = fenetre.Choix;
+        }
+        meteo.Choisir(lieu.Nom, lieu.Lat, lieu.Lon);
+        reglages.Definir("Meteo.Ville", lieu.Nom);
+        reglages.Definir("Meteo.Lat", lieu.Lat.ToString(CultureInfo.InvariantCulture));
+        reglages.Definir("Meteo.Lon", lieu.Lon.ToString(CultureInfo.InvariantCulture));
+        ActualiserMeteo();
+        widget.Rafraichir();
+    }
+
+    // Une phase du pomodoro vient de finir : le buddy l'annonce, un son retentit, une bulle prévient si le widget est masqué.
+    void FinPhase(PhaseMin phase)
+    {
+        string texte = phase == PhaseMin.Travail
+            ? Lang.T("C'est reparti : ", "Back to work: ", "Manos a la obra: ") + Minuteur.Travail + " min."
+            : phase == PhaseMin.Pause
+                ? Lang.T("Pause de ", "Break time: ", "Descanso de ") + Minuteur.Courte + " min. " + Lang.T("Lève-toi, étire-toi !", "Stand up and stretch!", "¡Levántate y estírate!")
+                : Lang.T("Bravo, quatre séances ! Pause longue de ", "Well done, four sessions! Long break: ", "¡Bien, cuatro sesiones! Descanso largo de ") + Minuteur.Longue + " min.";
+        widget.parole.Forcer(texte, 12000);
+        if (!reglages.Oui("Min.Muet", false)) Son.Jouer(1, 60);
+        if (!widget.Visible) icone.ShowBalloonTip(8000, "Pomodoro", texte, ToolTipIcon.Info);
+        widget.Rafraichir();
     }
 
     // ---------- Agenda ----------
@@ -3782,11 +5235,42 @@ class Appli : ApplicationContext
 
     void ChoisirBuddy(int espece)
     {
-        reglages.Definir("Buddy.Espece", espece == 1 ? "patate" : espece == 2 ? "mesange" : "tamia");
+        reglages.Definir("Buddy.Espece", espece == Dessin.IndexPerso ? "perso" : Dessin.Cles[espece]);
         Dessin.Espece = espece;
         cleIcone = null;
         MajIcone();
         widget.Rafraichir();
+    }
+
+    // Choix d'un PNG : il est copié et réduit dans les réglages, puis devient le buddy.
+    void ImporterBuddy()
+    {
+        Natif.SetForegroundWindow(widget.Handle);
+        string fichier;
+        using (OpenFileDialog dialogue = new OpenFileDialog())
+        {
+            dialogue.Title = Lang.T("Importer mon buddy", "Import my buddy", "Importar mi buddy");
+            dialogue.Filter = Lang.T("Image PNG (*.png)|*.png", "PNG image (*.png)|*.png", "Imagen PNG (*.png)|*.png");
+            dialogue.CheckFileExists = true;
+            dialogue.Multiselect = false;
+            if (dialogue.ShowDialog() != DialogResult.OK) return;
+            fichier = dialogue.FileName;
+        }
+        string erreur = Dessin.ImporterPerso(fichier);
+        if (erreur != null)
+        {
+            MessageBox.Show(Lang.T("Import impossible. ", "Import failed. ", "Importación imposible. ") + erreur, "Tamia", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        ChoisirBuddy(Dessin.IndexPerso);
+    }
+
+    void SupprimerBuddy()
+    {
+        bool etaitChoisi = Dessin.Espece == Dessin.IndexPerso;
+        Dessin.SupprimerPerso();
+        if (etaitChoisi) ChoisirBuddy(0);
+        else widget.Rafraichir();
     }
 
     void ChoisirLangue(int code)
@@ -3829,7 +5313,10 @@ class Appli : ApplicationContext
         menu.Items.Add(miParle);
         menu.Items.Add(Element(Lang.T("Que dit le buddy ?", "What does the buddy say?", "¿Qué dice el buddy?"), delegate { widget.Reciter(); }));
         ToolStripMenuItem miBuddy = Element("Buddy", null);
-        string[] especes = { Lang.T("Tamia", "Chipmunk", "Ardilla listada"), Lang.T("Patate", "Potato", "Patata"), Lang.T("Mésange charbonnière", "Great tit", "Carbonero común") };
+        string[] especes = {
+            Lang.T("Tamia", "Chipmunk", "Ardilla listada"), Lang.T("Patate", "Potato", "Patata"), Lang.T("Mésange", "Great tit", "Carbonero común"),
+            Lang.T("Campagnol", "Vole", "Topillo"), Lang.T("Alapi", "Antbird", "Hormiguero"), Lang.T("Renard", "Fox", "Zorro"),
+            Lang.T("Griffon bruxellois", "Brussels Griffon", "Grifón de Bruselas"), Lang.T("Extraterrestre", "Alien", "Extraterrestre"), Lang.T("Viking", "Viking", "Vikingo") };
         for (int i = 0; i < especes.Length; i++)
         {
             int choix = i;
@@ -3837,6 +5324,16 @@ class Appli : ApplicationContext
             mi.Checked = Dessin.Espece == i;
             miBuddy.DropDownItems.Add(mi);
         }
+        miBuddy.DropDownItems.Add(new ToolStripSeparator());
+        if (Dessin.ImagePerso != null)
+        {
+            ToolStripMenuItem miPerso = Element(Lang.T("Mon buddy", "My buddy", "Mi buddy"), delegate { ChoisirBuddy(Dessin.IndexPerso); });
+            miPerso.Checked = Dessin.Espece == Dessin.IndexPerso;
+            miBuddy.DropDownItems.Add(miPerso);
+        }
+        miBuddy.DropDownItems.Add(Element(Lang.T("Importer mon buddy (PNG)…", "Import my buddy (PNG)…", "Importar mi buddy (PNG)…"), delegate { ImporterBuddy(); }));
+        if (Dessin.ImagePerso != null)
+            miBuddy.DropDownItems.Add(Element(Lang.T("Supprimer mon buddy", "Delete my buddy", "Eliminar mi buddy"), delegate { SupprimerBuddy(); }));
         menu.Items.Add(miBuddy);
         ToolStripMenuItem miDefaut = Element(Lang.T("Module par défaut", "Default module", "Módulo por defecto"), null);
         string[] cles = { "musique", "agenda" }, noms = { Lang.T("Musique", "Music", "Música"), Lang.T("Agenda", "Calendar", "Agenda") };
@@ -3890,6 +5387,41 @@ class Appli : ApplicationContext
         miRetirer.Enabled = agenda.Agendas.Count > 0;
         miAgenda.DropDownItems.Add(miRetirer);
         menu.Items.Add(miAgenda);
+
+        ToolStripMenuItem miMeteo = Element(Lang.T("Météo", "Weather", "Tiempo"), null);
+        if (meteo.Configuree)
+        {
+            ToolStripMenuItem actuelle = Element(meteo.Ville, null);
+            actuelle.Enabled = false;
+            miMeteo.DropDownItems.Add(actuelle);
+        }
+        miMeteo.DropDownItems.Add(Element(Lang.T("Choisir la ville…", "Choose the city…", "Elegir la ciudad…"), delegate { ChoisirVille(); }));
+        ToolStripMenuItem miActu = Element(Lang.T("Actualiser", "Refresh", "Actualizar"), delegate { meteo.Prochaine = DateTime.MinValue; });
+        miActu.Enabled = meteo.Configuree;
+        miMeteo.DropDownItems.Add(miActu);
+        ToolStripMenuItem miFond = Element(Lang.T("Météo en fond de bulle", "Weather as bubble background", "Tiempo como fondo de la burbuja"), delegate
+        {
+            reglages.Definir("Meteo.Fond", !reglages.Oui("Meteo.Fond", true));
+            widget.Rafraichir();
+        });
+        miFond.Checked = reglages.Oui("Meteo.Fond", true);
+        miMeteo.DropDownItems.Add(miFond);
+        menu.Items.Add(miMeteo);
+
+        ToolStripMenuItem miMin = Element("Pomodoro", null);
+        if (!minuteur.Actif) miMin.DropDownItems.Add(Element(Lang.T("Démarrer", "Start", "Iniciar"), delegate { minuteur.Demarrer(); widget.Rafraichir(); }));
+        else
+        {
+            if (minuteur.EnCours) miMin.DropDownItems.Add(Element(Lang.T("Pause", "Pause", "Pausa"), delegate { minuteur.Pause(); widget.Rafraichir(); }));
+            else miMin.DropDownItems.Add(Element(Lang.T("Reprendre", "Resume", "Reanudar"), delegate { minuteur.Demarrer(); widget.Rafraichir(); }));
+            miMin.DropDownItems.Add(Element(Lang.T("Passer à la phase suivante", "Go to the next phase", "Pasar a la fase siguiente"), delegate { minuteur.Passer(); widget.Rafraichir(); }));
+            miMin.DropDownItems.Add(Element(Lang.T("Remettre à zéro", "Reset", "Reiniciar"), delegate { minuteur.Raz(); widget.Rafraichir(); }));
+        }
+        miMin.DropDownItems.Add(new ToolStripSeparator());
+        ToolStripMenuItem miSon = Element(Lang.T("Son de fin de phase", "End-of-phase sound", "Sonido al terminar la fase"), delegate { reglages.Definir("Min.Muet", !reglages.Oui("Min.Muet", false)); });
+        miSon.Checked = !reglages.Oui("Min.Muet", false);
+        miMin.DropDownItems.Add(miSon);
+        menu.Items.Add(miMin);
 
         ToolStripMenuItem miMusique = Element("Spotify", null);
         miMusique.DropDownItems.Add(Element(Lang.T("Ouvrir Spotify", "Open Spotify", "Abrir Spotify"), delegate { Spotify.Ouvrir(); }));
@@ -3949,6 +5481,7 @@ class Appli : ApplicationContext
     void Quitter()
     {
         seconde.Stop();
+        widget.EnregistrerNotes();
         try
         {
             SystemEvents.SessionSwitch -= surSession;
