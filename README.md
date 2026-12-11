@@ -1,0 +1,86 @@
+# Tamia
+
+A small desktop buddy for Windows. A chipmunk (or a potato, or a great tit) sits in a corner of your screen or in the taskbar. It shows your music and your next calendar event, and it talks.
+
+Tamia is one file of C#. It has no installer and no dependency to download.
+
+## Features
+
+- **Music.** Shows the track that plays in the Spotify desktop app. It has previous, play/pause and next buttons.
+- **Calendar.** Shows the next event from your Google Calendar. It reads the calendar through its secret iCal address.
+- **Buddy.** The buddy talks when a new track starts, when an event is close, and once a day with a summary. Click the buddy to hear everything it knows.
+- **Carousel.** Move the mouse over the widget to open it. It shows one module at a time. Use the arrows, the dots or the mouse wheel to change module.
+- **Default module.** Choose the module that stays visible all the time: music or calendar.
+- **Three languages.** French, English and Spanish. Change the language from the right-click menu.
+- **Three buddies.** Chipmunk, potato and great tit.
+- **Placement.** Put the widget in a screen corner, in the taskbar, or drag it anywhere.
+- **Exercise reminders.** An optional module shows reminders for physical exercises. It stays hidden until you turn exercises on.
+
+## Requirements
+
+- Windows 10 or Windows 11.
+- The Spotify desktop app, if you want the music module.
+- A Google Calendar with a secret iCal address, if you want the calendar module.
+
+## Build
+
+Windows includes the C# compiler. You do not need Visual Studio.
+
+Open PowerShell in the folder of `WidgetBureau.cs` and run:
+
+```powershell
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /optimize /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /out:WidgetBureau.exe WidgetBureau.cs
+```
+
+Then start `WidgetBureau.exe`. Only one copy can run at a time.
+
+## Use
+
+Right-click the widget or its icon near the clock. The menu has these items:
+
+| Item | What it does |
+| --- | --- |
+| Buddy talks | Turns the spoken announcements on or off. |
+| What does the buddy say? | The buddy tells you everything now. |
+| Buddy | Chooses chipmunk, potato or great tit. |
+| Default module | Chooses the module that stays visible: music or calendar. |
+| Language | Chooses French, English or Spanish. |
+| Calendars | Adds, removes or refreshes calendars. |
+| Screen corner | Chooses the corner, or the taskbar. |
+| Quit | Closes the widget. |
+
+### Add your calendar
+
+1. Open Google Calendar on the web.
+2. Open Settings and select your calendar in the left column.
+3. Open "Integrate calendar".
+4. Copy the "Secret address in iCal format".
+5. In the Tamia menu, choose Calendars, then "Add a calendar", and paste the address.
+
+Do not share this address. Anyone who has it can read your whole calendar.
+
+## Privacy
+
+- Tamia does not send your data to any server of its own. It has no account, no analytics and no telemetry.
+- The calendar address is stored encrypted on your computer. Only your Windows account can read it. It is never part of the source code.
+- Tamia reads the current track from the title of the Spotify window. It does not use the Spotify API and does not need your Spotify login.
+- Settings are stored in `%APPDATA%\WidgetBureau`. The calendar address is stored in `%APPDATA%\WidgetAgenda`.
+- The only network request Tamia makes is the download of your iCal address. The "open Google Calendar" link opens your browser.
+
+## Test the rendering
+
+Tamia has a screenshot mode. It draws the widget in several states without touching your settings:
+
+```powershell
+.\WidgetBureau.exe --capture C:\path\to\folder en
+```
+
+The last argument is the language: `fr`, `en` or `es`.
+
+## Contribute
+
+The code and its comments are in French. Issues and pull requests are welcome in French or in English.
+
+## License
+
+[MIT](LICENSE)
