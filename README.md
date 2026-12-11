@@ -38,6 +38,31 @@ Open PowerShell in the folder of `WidgetBureau.cs` and run:
 
 Then start `WidgetBureau.exe`. Only one copy can run at a time.
 
+### Run without compiling an exe
+
+A fresh unsigned `.exe` can trigger an antivirus false positive on some computers, especially in a
+managed/corporate environment. As an alternative, `lancer-widget.ps1` compiles the widget in memory
+(PowerShell `Add-Type`, the same C# compiler under the hood) and runs it directly inside the
+PowerShell process. No `.exe` file is ever written to disk.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "lancer-widget.ps1"
+```
+
+Only one copy can run at a time here too: running it again stops the previous one first.
+
+## Run at startup
+
+To start Tamia automatically when you log in, run this once from the project folder:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "installer-demarrage.ps1"
+```
+
+It creates a shortcut in your Startup folder (`shell:startup`) that launches `lancer-widget.ps1`
+silently at login — no `.exe`, same approach as above. To remove it later, delete `Tamia.lnk` from
+your Startup folder.
+
 ## Use
 
 Right-click the widget or its icon near the clock. The menu has these items:
