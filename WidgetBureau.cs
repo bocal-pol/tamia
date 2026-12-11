@@ -2886,7 +2886,66 @@ class Minuteur
 }
 
 // ---------- Le widget ----------
-enum Module { Musique = 0, Agenda = 1, Tibias = 2, Meteo = 3, Minuteur = 4 }
+enum Module { Musique = 0, Agenda = 1, Tibias = 2, Meteo = 3, Minuteur = 4, Notes = 5 }
+
+// ---------- Carnet : un seul fichier texte dans %APPDATA%\WidgetBureau ----------
+static class Carnet
+{
+    public static readonly string Fichier = Path.Combine(Dossiers.Bureau, "notes.txt");
+
+    // Renvoie null si le fichier existe mais ne se lit pas : on ne doit jamais l'écraser dans ce cas.
+    public static string Lire()
+    {
+        try { return File.Exists(Fichier) ? File.ReadAllText(Fichier, Encoding.UTF8) : ""; }
+        catch { return null; }
+    }
+
+    // Écriture en deux temps : un plantage au milieu ne laisse pas un carnet tronqué.
+    public static void Ecrire(string texte)
+    {
+        Directory.CreateDirectory(Dossiers.Bureau);
+        string temporaire = Fichier + ".tmp";
+        File.WriteAllText(temporaire, texte, new UTF8Encoding(false));
+        if (File.Exists(Fichier)) File.Replace(temporaire, Fichier, null);
+        else File.Move(temporaire, Fichier);
+    }
+}
+
+// Fenêtre qui porte la zone de saisie : la fenêtre du widget est dessinée pixel par pixel et ne peut pas contenir de contrôle.
+class FenetreCarnet : Form
+{
+    public readonly TextBox Saisie = new TextBox();
+
+    public FenetreCarnet()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ShowInTaskbar = false;
+        Padding = new Padding(1);
+        Saisie.Multiline = true;
+        Saisie.AcceptsReturn = true;
+        Saisie.AcceptsTab = false;
+        Saisie.WordWrap = true;
+        Saisie.ScrollBars = ScrollBars.Vertical;
+        Saisie.BorderStyle = BorderStyle.None;
+        Saisie.Font = new Font("Segoe UI", 9f);
+        Saisie.Dock = DockStyle.Fill;
+        Controls.Add(Saisie);
+    }
+
+    // L'ouverture au survol ne doit pas voler le clavier ; le premier clic dans la zone, lui, l'active.
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW : ni barre des tâches ni Alt+Tab
+            return cp;
+        }
+    }
+}
 enum Expression { Repos, Musique, Dort, Alerte, Parle }
 
 // Ce que dit le tamia : une file de courts messages, un seul affiché à la fois.
@@ -2999,6 +3058,11 @@ class Widget : Form
     DateTime debutSurvol = DateTime.MinValue, finSurvol = DateTime.MinValue;
     Point? departGlisser;
     Point origine = Point.Empty; // décalage des zones de clic quand on dessine le corps de la bulle à part
+    FenetreCarnet carnet;                       // zone de saisie du bloc-notes, posée par-dessus la bulle
+    Rectangle zoneNotes = Rectangle.Empty;      // emplacement du bloc-notes dans la fenêtre, mis à jour à chaque rendu
+    string notesEnregistrees = "", erreurNotes; // dernier texte écrit sur disque ; dernière erreur d'écriture
+    bool notesIllisibles;
+    readonly System.Windows.Forms.Timer sauvegardeNotes = new System.Windows.Forms.Timer();
 
     public bool MenuOuvert;
     public Module? ModuleTemporaire; // l'alerte tibias affiche son module sans changer ton choix
@@ -3022,6 +3086,8 @@ class Widget : Form
         survolTimer.Interval = 80;
         survolTimer.Tick += delegate { Survol(); };
         survolTimer.Start();
+        sauvegardeNotes.Interval = 4000;
+        sauvegardeNotes.Tick += delegate { sauvegardeNotes.Stop(); EnregistrerNotes(); };
     }
 
     int Px(double v) { return (int)Math.Round(v * k); }
@@ -3257,7 +3323,7 @@ class Widget : Form
     // ---------- Carrousel : une page à la fois dans la bulle dépliée ----------
     List<Module> Pages()
     {
-        List<Module> l = new List<Module> { Module.Musique, Module.Agenda, Module.Meteo, Module.Minuteur };
+        List<Module> l = new List<Module> { Module.Musique, Module.Agenda, Module.Meteo, Module.Minuteur, Module.Notes };
         if (tibias.ExercicesActifs) l.Add(Module.Tibias);
         return l;
     }
@@ -3265,7 +3331,7 @@ class Widget : Form
     static string NomModule(Module m)
     {
         return m == Module.Musique ? Lang.T("Musique", "Music", "Música") : m == Module.Agenda ? Lang.T("Agenda", "Calendar", "Agenda")
-            : m == Module.Meteo ? Lang.T("Météo", "Weather", "Tiempo") : m == Module.Minuteur ? "Pomodoro" : "Tibias";
+            : m == Module.Meteo ? Lang.T("Météo", "Weather", "Tiempo") : m == Module.Minuteur ? "Pomodoro" : m == Module.Notes ? Lang.T("Notes", "Notes", "Notas") : "Tibias";
     }
 
     void AllerA(int pas)
@@ -3292,6 +3358,8 @@ class Widget : Form
                 return ModuleMeteo(g, y);
             case Module.Minuteur:
                 return ModuleMinuteur(g, y);
+            case Module.Notes:
+                return ModuleNotes(g, y);
             case Module.Tibias:
                 return ModuleTibias(g, y);
             default:
@@ -3501,7 +3569,7 @@ class Widget : Form
     {
         if (d == null || !IsHandleCreated) return false;
         Point p = PointToClient(Cursor.Position);
-        return d.Buddy.Contains(p) || d.Bulle.Contains(p);
+        return d.Buddy.Contains(p) || d.Bulle.Contains(p) || (carnet != null && carnet.Visible && carnet.Bounds.Contains(Cursor.Position));
     }
 
     void Animer()
@@ -3695,6 +3763,7 @@ class Widget : Form
         zonesEnCours = new List<Zone>();
         Bitmap contenu = Tampon(ref tCont, W, H, PixelFormat.Format32bppRgb);
         Bitmap masque = Tampon(ref tMasque, W, H, PixelFormat.Format32bppArgb);
+        zoneNotes = Rectangle.Empty;
         using (Graphics g = Graphics.FromImage(contenu)) Dessiner(g, dd);
         using (Graphics gm = Graphics.FromImage(masque))
         {
@@ -3750,6 +3819,7 @@ class Widget : Form
             }
         }
         finally { rendu = false; }
+        SynchroNotes();
     }
 
     // Formes pleines : bulle arrondie, queue vers le buddy, carré arrondi du buddy (masque seulement).
@@ -4106,6 +4176,91 @@ class Widget : Form
             AjouterZone(rv, "meteo-ville", () => { if (ChoisirVille != null) ChoisirVille(); }, null);
         }
         return rv.Bottom + Px(4);
+    }
+
+    // ---------- Module bloc-notes ----------
+    // La page ne dessine que son cadre et une ligne d'aide : la saisie est une vraie zone de texte posée par-dessus.
+    int ModuleNotes(Graphics g, int y)
+    {
+        Rectangle zone = new Rectangle(Px(12), y, Px(Largeur) - Px(24), Px(150));
+        if (g != null)
+        {
+            zoneNotes = new Rectangle(zone.X + origine.X, zone.Y + origine.Y, zone.Width, zone.Height);
+            string aide = erreurNotes != null ? erreurNotes
+                : Lang.T("Enregistré tout seul quand tu quittes la bulle.", "Saved automatically when you leave the bubble.", "Se guarda solo al salir de la burbuja.");
+            Txt(g, aide, fPetit, new Rectangle(zone.X, zone.Bottom + Px(4), zone.Width, Px(18)), erreurNotes != null ? couleurs.Erreur : couleurs.Discret, LigneEllipse);
+        }
+        return zone.Bottom + Px(28);
+    }
+
+    static Color Opaque(Color c) { return Color.FromArgb(255, c.R, c.G, c.B); }
+
+    // Montre la zone de saisie quand la page Notes est dépliée ; la cache et enregistre sinon.
+    void SynchroNotes()
+    {
+        bool voulu = deplie && Page == Module.Notes && !zoneNotes.IsEmpty && d != null && Visible && !IsDisposed;
+        if (voulu)
+        {
+            if (carnet == null) CreerCarnet();
+            carnet.BackColor = Opaque(couleurs.Bordure);
+            carnet.Saisie.BackColor = Opaque(couleurs.Fond);
+            carnet.Saisie.ForeColor = Opaque(couleurs.Texte);
+            Rectangle r = new Rectangle(d.Fenetre.X + zoneNotes.X, d.Fenetre.Y + zoneNotes.Y, zoneNotes.Width, zoneNotes.Height);
+            if (carnet.Bounds != r) carnet.Bounds = r;
+            if (!carnet.Visible) carnet.Show(this); // détenue par le widget : elle reste au-dessus de lui
+        }
+        else if (carnet != null && carnet.Visible)
+        {
+            EnregistrerNotes();
+            carnet.Hide();
+        }
+    }
+
+    void CreerCarnet()
+    {
+        carnet = new FenetreCarnet();
+        string texte = Carnet.Lire();
+        if (texte == null)
+        {
+            // Le fichier existe mais ne se lit pas : on le laisse intact et on bloque la saisie plutôt que de l'écraser.
+            notesIllisibles = true;
+            erreurNotes = Lang.T("Carnet illisible : le fichier notes.txt est verrouillé ou protégé. Ferme le programme qui l'utilise, puis rouvre la bulle.",
+                "Notebook unreadable: notes.txt is locked or protected. Close the program that uses it, then reopen the bubble.",
+                "Cuaderno ilegible: notes.txt está bloqueado o protegido. Cierra el programa que lo usa y reabre la burbuja.");
+            texte = "";
+            carnet.Saisie.ReadOnly = true;
+        }
+        notesEnregistrees = texte;
+        carnet.Saisie.Text = texte;
+        carnet.Saisie.SelectionStart = texte.Length;
+        carnet.Saisie.TextChanged += delegate { sauvegardeNotes.Stop(); sauvegardeNotes.Start(); }; // enregistre 4 s après la dernière frappe
+    }
+
+    public void EnregistrerNotes()
+    {
+        sauvegardeNotes.Stop();
+        if (carnet == null || notesIllisibles) return;
+        string texte = carnet.Saisie.Text;
+        if (texte == notesEnregistrees) return;
+        try
+        {
+            Carnet.Ecrire(texte);
+            notesEnregistrees = texte;
+            erreurNotes = null;
+        }
+        catch
+        {
+            erreurNotes = Lang.T("Notes non enregistrées : le disque ou le dossier est inaccessible. Libère de la place ou vérifie les droits de %APPDATA%.",
+                "Notes not saved: the disk or the folder is not reachable. Free some space or check the rights on %APPDATA%.",
+                "Notas sin guardar: el disco o la carpeta no es accesible. Libera espacio o revisa los permisos de %APPDATA%.");
+            parole.Forcer(Lang.T("Je n'arrive pas à enregistrer tes notes. Réessaie dans un instant.", "I cannot save your notes. Try again in a moment.", "No puedo guardar tus notas. Inténtalo de nuevo en un momento."), 8000);
+        }
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (!Visible && carnet != null && carnet.Visible) { EnregistrerNotes(); carnet.Hide(); }
     }
 
     // ---------- Module minuteur (pomodoro) ----------
@@ -5157,6 +5312,7 @@ class Appli : ApplicationContext
     void Quitter()
     {
         seconde.Stop();
+        widget.EnregistrerNotes();
         try
         {
             SystemEvents.SessionSwitch -= surSession;

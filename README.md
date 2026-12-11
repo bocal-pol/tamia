@@ -11,6 +11,7 @@ Tamia is one file of C#. It has no installer and no dependency to download.
 - **Buddy.** The buddy talks when a new track starts, when an event is close, and once a day with a summary. Click the buddy to hear everything it knows.
 - **Weather.** Shows the weather of the city you choose, with a 3-day forecast. The weather also appears as a faint picture in the background of the bubble. You can turn the background off in the menu. The weather is not a default module.
 - **Pomodoro timer.** 25 minutes of work, 5 minutes of break, and a 15-minute break after four sessions. The remaining time shows next to the header while the timer runs. The buddy tells you when a phase ends.
+- **Quick notes.** A notebook always at hand. Click in the text area and type. Tamia saves the text to `%APPDATA%\WidgetBureau\notes.txt` when you move the mouse away, and a few seconds after you stop typing.
 - **Carousel.** Move the mouse over the widget to open it. It shows one module at a time. Use the arrows, the dots or the mouse wheel to change module.
 - **Default module.** Choose the module that stays visible all the time: music or calendar. Weather and timer are carousel pages only.
 - **Three languages.** French, English and Spanish. Change the language from the right-click menu.
