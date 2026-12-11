@@ -503,10 +503,123 @@ static class Dessin
     // Le buddy choisi : 0 tamia, 1 patate, 2 mésange charbonnière, puis les personnages (voir Cles). Réglage « Buddy.Espece ».
     public static int Espece;
 
+    // ---------- Buddy personnalisé : une image PNG importée par l'utilisateur ----------
+    public const int IndexPerso = 9;        // numéro de « Espece » du buddy importé (les neuf autres suivent Cles)
+    public static Bitmap ImagePerso;   // null tant qu'aucune image n'est importée
+    const int CotePerso = 256, TaillePersoMax = 8 * 1024 * 1024;
+    public static readonly string FichierPerso = Path.Combine(Dossiers.Bureau, Path.Combine("buddies", "perso.png"));
+
+    // Charge l'image déjà importée. Renvoie false s'il n'y en a pas ou si elle est illisible.
+    public static bool ChargerPerso()
+    {
+        try
+        {
+            if (!File.Exists(FichierPerso)) return false;
+            byte[] octets = File.ReadAllBytes(FichierPerso);   // lue en mémoire : le fichier ne reste pas verrouillé
+            using (MemoryStream flux = new MemoryStream(octets))
+            using (Image brute = Image.FromStream(flux))
+            {
+                Bitmap copie = new Bitmap(brute.Width, brute.Height, PixelFormat.Format32bppArgb);
+                using (Graphics g = Graphics.FromImage(copie)) g.DrawImage(brute, 0, 0, brute.Width, brute.Height);
+                if (ImagePerso != null) ImagePerso.Dispose();
+                ImagePerso = copie;
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
+    // Copie l'image choisie dans les réglages, réduite à 256 px au plus. Renvoie null si tout va bien, sinon le message à montrer.
+    public static string ImporterPerso(string source)
+    {
+        try
+        {
+            if (!string.Equals(Path.GetExtension(source), ".png", StringComparison.OrdinalIgnoreCase))
+                return Lang.T("Ce fichier n'est pas un PNG. Choisis une image .png, de préférence avec un fond transparent.", "This file is not a PNG. Choose a .png image, preferably with a transparent background.", "Este archivo no es un PNG. Elige una imagen .png, a ser posible con fondo transparente.");
+            if (new FileInfo(source).Length > TaillePersoMax)
+                return Lang.T("Cette image est trop lourde (plus de 8 Mo). Réduis-la, puis réessaie.", "This image is too big (over 8 MB). Make it smaller, then try again.", "Esta imagen es demasiado pesada (más de 8 MB). Redúcela y vuelve a intentarlo.");
+            byte[] octets = File.ReadAllBytes(source);
+            using (MemoryStream flux = new MemoryStream(octets))
+            using (Image brute = Image.FromStream(flux))
+            {
+                if (brute.Width < 16 || brute.Height < 16 || brute.Width > 8000 || brute.Height > 8000)
+                    return Lang.T("Les dimensions de l'image ne conviennent pas (entre 16 et 8000 pixels de côté). Choisis une autre image.", "The size of the image is not suitable (16 to 8000 pixels per side). Choose another image.", "El tamaño de la imagen no es adecuado (de 16 a 8000 píxeles por lado). Elige otra imagen.");
+                float echelle = Math.Min(1f, (float)CotePerso / Math.Max(brute.Width, brute.Height));
+                int w = Math.Max(1, (int)Math.Round(brute.Width * echelle)), h = Math.Max(1, (int)Math.Round(brute.Height * echelle));
+                // On enregistre notre propre version : métadonnées et contenu étranger du fichier d'origine ne sont pas conservés.
+                using (Bitmap reduite = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(reduite))
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.DrawImage(brute, 0, 0, w, h);
+                    }
+                    Directory.CreateDirectory(Path.GetDirectoryName(FichierPerso));
+                    string temporaire = FichierPerso + ".tmp";
+                    reduite.Save(temporaire, ImageFormat.Png);
+                    if (File.Exists(FichierPerso)) File.Delete(FichierPerso);
+                    File.Move(temporaire, FichierPerso);
+                }
+            }
+            if (!ChargerPerso())
+                return Lang.T("L'image a été copiée mais ne se relit pas. Réessaie avec un autre fichier PNG.", "The image was copied but cannot be read back. Try another PNG file.", "La imagen se copió pero no se puede releer. Prueba con otro archivo PNG.");
+            return null;
+        }
+        catch (OutOfMemoryException)
+        {
+            return Lang.T("Ce fichier n'est pas une image valide. Choisis un vrai fichier PNG.", "This file is not a valid image. Choose a real PNG file.", "Este archivo no es una imagen válida. Elige un archivo PNG real.");
+        }
+        catch (Exception)
+        {
+            return Lang.T("Impossible de copier l'image dans les réglages. Vérifie qu'elle n'est pas ouverte ailleurs et que le disque n'est pas plein.", "Cannot copy the image into the settings. Check that it is not open elsewhere and that the disk is not full.", "No se puede copiar la imagen en los ajustes. Comprueba que no está abierta en otro sitio y que el disco no está lleno.");
+        }
+    }
+
+    public static void SupprimerPerso()
+    {
+        if (ImagePerso != null) { ImagePerso.Dispose(); ImagePerso = null; }
+        try { if (File.Exists(FichierPerso)) File.Delete(FichierPerso); } catch { }
+    }
+
+    // L'image tient dans le carré du buddy sans être déformée, posée en bas et centrée.
+    static RectangleF AjusterPerso(RectangleF r)
+    {
+        float e = Math.Min(r.Width / ImagePerso.Width, r.Height / ImagePerso.Height);
+        float w = ImagePerso.Width * e, h = ImagePerso.Height * e;
+        return new RectangleF(r.X + (r.Width - w) / 2, r.Bottom - h, w, h);
+    }
+
+    static GraphicsPath SilhouettePerso(RectangleF r)
+    {
+        RectangleF a = AjusterPerso(r);
+        GraphicsPath p = new GraphicsPath();
+        p.AddPath(Arrondi(a, Math.Min(a.Width, a.Height) * 0.18f), false);
+        return p;
+    }
+
+    // Un liseré de la couleur du contour (artiste en cours, ambre en alerte) autour de l'image, comme pour les autres buddies.
+    static void BuddyPerso(Graphics g, RectangleF r, Expression ex, double t, Color contour, bool animer, double hz)
+    {
+        GraphicsState etat = g.Save();
+        using (Matrix mv = Mouvement(r, ex, t, animer, hz)) g.MultiplyTransform(mv);
+        RectangleF a = AjusterPerso(r);
+        using (GraphicsPath sil = SilhouettePerso(r))
+        using (SolidBrush b = new SolidBrush(contour)) g.FillPath(b, sil);
+        float marge = Math.Min(a.Width, a.Height) * 0.05f;
+        RectangleF dedans = new RectangleF(a.X + marge, a.Y + marge, a.Width - 2 * marge, a.Height - 2 * marge);
+        InterpolationMode ancien = g.InterpolationMode;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(ImagePerso, dedans);
+        g.InterpolationMode = ancien;
+        g.Restore(etat);
+    }
+
     public static GraphicsPath Silhouette(RectangleF r)
     {
-        if (Espece >= 3) return Persos[Espece - 3].Forme(r);
-        return Espece == 1 ? FormePatate(r) : Espece == 2 ? FormeMesange(r) : SilhouetteTamia(r);
+        if (Espece == IndexPerso && ImagePerso != null) return SilhouettePerso(r);
+        if (Espece >= 3 && Espece != IndexPerso) return Persos[Espece - 3].Forme(r);
+        return Espece == 1 ? FormePatate(r) : Espece == 2 ? FormeMesange(r) : SilhouetteTamia(r); // inclut Perso sans image
     }
 
     static GraphicsPath SilhouetteTamia(RectangleF r)
@@ -539,7 +652,9 @@ static class Dessin
 
     public static void Buddy(Graphics g, RectangleF r, Expression ex, double t, Color contour, bool animer, double hz = 2.0)
     {
-        if (Espece == 1) BuddyPatate(g, r, ex, t, contour, animer, hz);
+        if (Espece == IndexPerso && ImagePerso != null) BuddyPerso(g, r, ex, t, contour, animer, hz);
+        else if (Espece == IndexPerso) BuddyTamia(g, r, ex, t, contour, animer, hz);
+        else if (Espece == 1) BuddyPatate(g, r, ex, t, contour, animer, hz);
         else if (Espece == 2) BuddyMesange(g, r, ex, t, contour, animer, hz);
         else if (Espece >= 3) BuddyGenerique(g, r, ex, t, contour, animer, hz, Persos[Espece - 3]);
         else BuddyTamia(g, r, ex, t, contour, animer, hz);
@@ -4809,7 +4924,8 @@ class Appli : ApplicationContext
         agenda.Agendas = Coffre.Charger();
         Lang.Choisir(reglages.Entier("Langue", 0));
         string espece = reglages.Texte("Buddy.Espece", "tamia");
-        Dessin.Espece = Math.Max(0, Array.IndexOf(Dessin.Cles, espece));
+        if (espece == "perso" && Dessin.ChargerPerso()) Dessin.Espece = Dessin.IndexPerso;
+        else Dessin.Espece = Math.Max(0, Array.IndexOf(Dessin.Cles, espece));
         tibias = new Tibias(reglages);
         meteo.Ville = reglages.Texte("Meteo.Ville", "");
         meteo.Lat = Reel(reglages.Texte("Meteo.Lat", "0"));
@@ -5107,11 +5223,42 @@ class Appli : ApplicationContext
 
     void ChoisirBuddy(int espece)
     {
-        reglages.Definir("Buddy.Espece", Dessin.Cles[espece]);
+        reglages.Definir("Buddy.Espece", espece == Dessin.IndexPerso ? "perso" : Dessin.Cles[espece]);
         Dessin.Espece = espece;
         cleIcone = null;
         MajIcone();
         widget.Rafraichir();
+    }
+
+    // Choix d'un PNG : il est copié et réduit dans les réglages, puis devient le buddy.
+    void ImporterBuddy()
+    {
+        Natif.SetForegroundWindow(widget.Handle);
+        string fichier;
+        using (OpenFileDialog dialogue = new OpenFileDialog())
+        {
+            dialogue.Title = Lang.T("Importer mon buddy", "Import my buddy", "Importar mi buddy");
+            dialogue.Filter = Lang.T("Image PNG (*.png)|*.png", "PNG image (*.png)|*.png", "Imagen PNG (*.png)|*.png");
+            dialogue.CheckFileExists = true;
+            dialogue.Multiselect = false;
+            if (dialogue.ShowDialog() != DialogResult.OK) return;
+            fichier = dialogue.FileName;
+        }
+        string erreur = Dessin.ImporterPerso(fichier);
+        if (erreur != null)
+        {
+            MessageBox.Show(Lang.T("Import impossible. ", "Import failed. ", "Importación imposible. ") + erreur, "Tamia", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        ChoisirBuddy(Dessin.IndexPerso);
+    }
+
+    void SupprimerBuddy()
+    {
+        bool etaitChoisi = Dessin.Espece == Dessin.IndexPerso;
+        Dessin.SupprimerPerso();
+        if (etaitChoisi) ChoisirBuddy(0);
+        else widget.Rafraichir();
     }
 
     void ChoisirLangue(int code)
@@ -5165,6 +5312,16 @@ class Appli : ApplicationContext
             mi.Checked = Dessin.Espece == i;
             miBuddy.DropDownItems.Add(mi);
         }
+        miBuddy.DropDownItems.Add(new ToolStripSeparator());
+        if (Dessin.ImagePerso != null)
+        {
+            ToolStripMenuItem miPerso = Element(Lang.T("Mon buddy", "My buddy", "Mi buddy"), delegate { ChoisirBuddy(Dessin.IndexPerso); });
+            miPerso.Checked = Dessin.Espece == Dessin.IndexPerso;
+            miBuddy.DropDownItems.Add(miPerso);
+        }
+        miBuddy.DropDownItems.Add(Element(Lang.T("Importer mon buddy (PNG)…", "Import my buddy (PNG)…", "Importar mi buddy (PNG)…"), delegate { ImporterBuddy(); }));
+        if (Dessin.ImagePerso != null)
+            miBuddy.DropDownItems.Add(Element(Lang.T("Supprimer mon buddy", "Delete my buddy", "Eliminar mi buddy"), delegate { SupprimerBuddy(); }));
         menu.Items.Add(miBuddy);
         ToolStripMenuItem miDefaut = Element(Lang.T("Module par défaut", "Default module", "Módulo por defecto"), null);
         string[] cles = { "musique", "agenda" }, noms = { Lang.T("Musique", "Music", "Música"), Lang.T("Agenda", "Calendar", "Agenda") };

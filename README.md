@@ -16,6 +16,7 @@ Tamia is one file of C#. It has no installer and no dependency to download.
 - **Default module.** Choose the module that stays visible all the time: music or calendar. Weather and timer are carousel pages only.
 - **Three languages.** French, English and Spanish. Change the language from the right-click menu.
 - **Nine buddies.** Chipmunk, potato, great tit, vole, antbird (alapi), fox, Brussels Griffon, alien and Viking.
+- **Your own buddy.** Right-click, then Buddy, then "Import my buddy (PNG)". Choose a PNG image, preferably with a transparent background. Tamia shrinks it to 256 pixels at most and keeps a copy in `%APPDATA%\WidgetBureau\buddies`. The copy stays even if you delete the original file. The image moves like the other buddies.
 - **Placement.** Put the widget in a screen corner, in the taskbar, or drag it anywhere.
 - **Exercise reminders.** An optional module shows reminders for physical exercises. It stays hidden until you turn exercises on.
 
