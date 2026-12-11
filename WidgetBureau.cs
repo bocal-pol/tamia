@@ -1524,7 +1524,7 @@ static class Dessin
     }
 
     // Fond de la bulle : une grande icône pâle près de l'en-tête, et l'ambiance (pluie, neige, brume, étoiles) sur toute la bulle.
-    public static void FondMeteo(Graphics g, Rectangle bulle, Rectangle rangee, int code, bool jour, Color gris, float k)
+    public static void FondMeteo(Graphics g, Rectangle bulle, Rectangle rangee, int code, bool jour, Color gris, float k, int decalageDroite)
     {
         GraphicsState etat = g.Save();
         g.SetClip(bulle, CombineMode.Intersect);
@@ -1549,7 +1549,7 @@ static class Dessin
             using (Pen p = new Pen(Color.FromArgb(22, gris), Math.Max(2f, 5 * k)))
                 for (int i = 1; i <= 3; i++) g.DrawLine(p, bulle.X, bulle.Y + bulle.Height * i / 4f, bulle.Right, bulle.Y + bulle.Height * i / 4f);
         float taille = rangee.Height * 1.15f;
-        Meteo(g, new RectangleF(bulle.Right - taille * 1.05f, rangee.Y + (rangee.Height - taille) / 2f, taille, taille), code, jour, gris, 62);
+        Meteo(g, new RectangleF(bulle.Right - decalageDroite - taille * 1.05f, rangee.Y + (rangee.Height - taille) / 2f, taille, taille), code, jour, gris, 62);
         g.Restore(etat);
     }
 
@@ -1760,13 +1760,16 @@ static class Telechargement
     }
 
     // Téléchargement d'un texte quelconque (météo) : même proxy et même identification que l'agenda, sans contrôle iCal.
+    // Pas de compression demandée : certains proxys d'entreprise abîment le flux gzip/deflate en l'inspectant,
+    // ce qui casse la réponse (System.IO.InvalidDataException « longueur du bloc... »). Les réponses JSON ici
+    // sont petites, l'absence de compression n'a pas d'impact sensible.
     public static string LireTexte(string adresse, int delai)
     {
         HttpWebRequest requete = (HttpWebRequest)WebRequest.Create(adresse);
         requete.Timeout = delai;
         requete.ReadWriteTimeout = delai;
         requete.UserAgent = "Tamia";
-        requete.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+        requete.AutomaticDecompression = DecompressionMethods.None;
         requete.Proxy = WebRequest.GetSystemWebProxy();
         requete.Proxy.Credentials = CredentialCache.DefaultCredentials;
         using (HttpWebResponse reponse = (HttpWebResponse)requete.GetResponse())
@@ -3982,7 +3985,7 @@ class Widget : Form
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         Formes(g, dd, false);
-        if (FondMeteo) Dessin.FondMeteo(g, dd.Bulle, dd.Rangee, meteo.Code, meteo.Jour, couleurs.Discret, k);
+        if (FondMeteo) Dessin.FondMeteo(g, dd.Bulle, dd.Rangee, meteo.Code, meteo.Jour, couleurs.Discret, k, LargeurBadgeMin());
         Dessin.Buddy(g, dd.Buddy, HumeurTamia, Temps, tuileMusique, animations, Rythme());
         Rangee(g, dd);
         if (dd.Corps.Height > 0)
@@ -3997,7 +4000,7 @@ class Widget : Form
                 if (FondMeteo)
                 {
                     gc.TranslateTransform(-dd.Corps.X, -dd.Corps.Y); // le fond continue d'un bitmap à l'autre
-                    Dessin.FondMeteo(gc, dd.Bulle, dd.Rangee, meteo.Code, meteo.Jour, couleurs.Discret, k);
+                    Dessin.FondMeteo(gc, dd.Bulle, dd.Rangee, meteo.Code, meteo.Jour, couleurs.Discret, k, LargeurBadgeMin());
                     gc.ResetTransform();
                 }
                 origine = dd.Corps.Location;
@@ -4042,6 +4045,13 @@ class Widget : Form
                 }
                 break;
         }
+    }
+
+    // Largeur réservée à droite de l'en-tête par la pastille du pomodoro (0 si le minuteur est arrêté).
+    // Sert aussi à décaler le petit pictogramme météo du fond de bulle, pour qu'il ne se fasse pas recouvrir par la pastille.
+    int LargeurBadgeMin()
+    {
+        return !minuteur.Actif ? 0 : Mesure("00:00", fGras) + Px(24) + Px(8);
     }
 
     // La ligne toujours visible de la bulle : le morceau en cours (titre, artiste). Un clic dessus ou sur le buddy fait réciter le tamia.
