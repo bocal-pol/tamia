@@ -1135,10 +1135,10 @@ static class Dessin
     }
 
     // ----- Griffon bruxellois : poil roux broussailleux, masque noir, barbe, et ses deux canines du bas qui dépassent -----
-    static readonly Color PoilGriffon = ColorTranslator.FromHtml("#A5552B");
-    static readonly Color BarbeGriffon = ColorTranslator.FromHtml("#7B3A1F");
-    static readonly Color OreilleGriffon = ColorTranslator.FromHtml("#3A2418");
-    static readonly Color MasqueGriffon = ColorTranslator.FromHtml("#1C1410");
+    static readonly Color PoilGriffon = ColorTranslator.FromHtml("#2B2B2E");
+    static readonly Color BarbeGriffon = ColorTranslator.FromHtml("#1A1A1C");
+    static readonly Color OreilleGriffon = ColorTranslator.FromHtml("#101012");
+    static readonly Color MasqueGriffon = ColorTranslator.FromHtml("#050505");
 
     static GraphicsPath FormeGriffon(RectangleF r)
     {
@@ -1232,7 +1232,7 @@ static class Dessin
         return p;
     }
 
-    // ----- Viking : casque à cornes, grande barbe blonde tressée, nez rosé -----
+    // ----- Viking : casque à cornes asymétriques (une grande recourbée, une petite droite), grande barbe blonde tressée, nez rosé -----
     static readonly Color PeauViking = ColorTranslator.FromHtml("#F1C9A0");
     static readonly Color BarbeViking = ColorTranslator.FromHtml("#D9962E");
     static readonly Color MoustacheViking = ColorTranslator.FromHtml("#E9B04A");
@@ -1244,17 +1244,19 @@ static class Dessin
     {
         GraphicsPath p = new GraphicsPath(FillMode.Winding);
         p.AddPath(Rel(r, 0.10f, 0.16f, 0.80f, 0.80f, 0.30f), false);
-        Tri(p, r, 0.12f, 0.36f, 0.03f, 0.28f, 0.0f, 0.02f, 0.13f, 0.14f, 0.22f, 0.26f);
-        Tri(p, r, 0.78f, 0.26f, 0.87f, 0.14f, 1.0f, 0.02f, 0.97f, 0.28f, 0.88f, 0.36f);
+        // Corne gauche : grande, recourbée, le bout se replie vers la tête (twist).
+        Tri(p, r, 0.14f, 0.40f, -0.02f, 0.34f, -0.04f, 0.14f, 0.04f, 0.0f, 0.18f, 0.06f, 0.22f, 0.26f);
+        // Corne droite : plus petite et plus droite, pour casser la symétrie.
+        Tri(p, r, 0.80f, 0.28f, 0.87f, 0.20f, 0.93f, 0.13f, 0.89f, 0.25f, 0.84f, 0.31f);
         return p;
     }
 
     static void FondViking(Graphics g, RectangleF r)
     {
-        Poly(g, r, CorneViking, 0.12f, 0.36f, 0.03f, 0.28f, 0.0f, 0.02f, 0.13f, 0.14f, 0.22f, 0.26f);
-        Poly(g, r, CorneViking, 0.78f, 0.26f, 0.87f, 0.14f, 1.0f, 0.02f, 0.97f, 0.28f, 0.88f, 0.36f);
-        Trace(g, r, Color.FromArgb(120, 160, 130, 90), Math.Max(1f, r.Width * 0.02f), 0.06f, 0.26f, 0.03f, 0.08f);
-        Trace(g, r, Color.FromArgb(120, 160, 130, 90), Math.Max(1f, r.Width * 0.02f), 0.94f, 0.26f, 0.97f, 0.08f);
+        Poly(g, r, CorneViking, 0.14f, 0.40f, -0.02f, 0.34f, -0.04f, 0.14f, 0.04f, 0.0f, 0.18f, 0.06f, 0.22f, 0.26f);
+        Poly(g, r, CorneViking, 0.80f, 0.28f, 0.87f, 0.20f, 0.93f, 0.13f, 0.89f, 0.25f, 0.84f, 0.31f);
+        Trace(g, r, Color.FromArgb(120, 160, 130, 90), Math.Max(1f, r.Width * 0.02f), 0.08f, 0.32f, -0.01f, 0.14f);
+        Trace(g, r, Color.FromArgb(120, 160, 130, 90), Math.Max(1f, r.Width * 0.02f), 0.86f, 0.27f, 0.91f, 0.16f);
         using (GraphicsPath tete = Rel(r, 0.10f, 0.16f, 0.80f, 0.80f, 0.30f))
         {
             Remp(g, tete, PeauViking);
@@ -1272,8 +1274,8 @@ static class Dessin
         using (GraphicsPath casque = Rel(r, 0.08f, 0.12f, 0.84f, 0.26f, 0.28f)) Remp(g, casque, CasqueViking);
         using (GraphicsPath bord = Rel(r, 0.08f, 0.31f, 0.84f, 0.07f, 0.03f)) Remp(g, bord, BordCasque);
         using (GraphicsPath nasal = Rel(r, 0.47f, 0.31f, 0.06f, 0.20f, 0.02f)) Remp(g, nasal, BordCasque);
-        Ellipse(g, r, 0.16f, 0.325f, 0.03f, 0.03f, CorneViking);        // rivets
-        Ellipse(g, r, 0.81f, 0.325f, 0.03f, 0.03f, CorneViking);
+        Ellipse(g, r, 0.17f, 0.33f, 0.03f, 0.03f, CorneViking);        // rivets
+        Ellipse(g, r, 0.85f, 0.29f, 0.03f, 0.03f, CorneViking);
         Ellipse(g, r, 0.455f, 0.49f, 0.09f, 0.08f, Color.FromArgb(229, 154, 126));
         Ellipse(g, r, 0.16f, 0.46f, 0.11f, 0.06f, Color.FromArgb(90, 229, 130, 110));
         Ellipse(g, r, 0.73f, 0.46f, 0.11f, 0.06f, Color.FromArgb(90, 229, 130, 110));
@@ -5302,7 +5304,7 @@ class Appli : ApplicationContext
         menu.Items.Add(Element(Lang.T("Que dit le buddy ?", "What does the buddy say?", "¿Qué dice el buddy?"), delegate { widget.Reciter(); }));
         ToolStripMenuItem miBuddy = Element("Buddy", null);
         string[] especes = {
-            Lang.T("Tamia", "Chipmunk", "Ardilla listada"), Lang.T("Patate", "Potato", "Patata"), Lang.T("Mésange charbonnière", "Great tit", "Carbonero común"),
+            Lang.T("Tamia", "Chipmunk", "Ardilla listada"), Lang.T("Patate", "Potato", "Patata"), Lang.T("Mésange", "Great tit", "Carbonero común"),
             Lang.T("Campagnol", "Vole", "Topillo"), Lang.T("Alapi", "Antbird", "Hormiguero"), Lang.T("Renard", "Fox", "Zorro"),
             Lang.T("Griffon bruxellois", "Brussels Griffon", "Grifón de Bruselas"), Lang.T("Extraterrestre", "Alien", "Extraterrestre"), Lang.T("Viking", "Viking", "Vikingo") };
         for (int i = 0; i < especes.Length; i++)
