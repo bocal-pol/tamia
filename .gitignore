@@ -1,0 +1,5 @@
+# Anciennes versions et sauvegardes locales
+_archive/
+
+# Binaires compilés (se régénèrent avec la commande en tête de WidgetBureau.cs)
+*.exe
