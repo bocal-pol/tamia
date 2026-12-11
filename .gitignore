@@ -3,3 +3,6 @@ _archive/
 
 # Binaires compilés (se régénèrent avec la commande en tête de WidgetBureau.cs)
 *.exe
+
+# Brouillon de demande interne (support/antivirus) : pas destiné au dépôt public
+demande-support-antivirus.md
