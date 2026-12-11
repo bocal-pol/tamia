@@ -1,6 +1,6 @@
 # Tamia
 
-A small desktop buddy for Windows. A chipmunk (or a potato, or a great tit) sits in a corner of your screen or in the taskbar. It shows your music and your next calendar event, and it talks.
+A small desktop buddy for Windows. A chipmunk (or a potato, a fox, a Viking and more) sits in a corner of your screen or in the taskbar. It shows your music and your next calendar event, and it talks.
 
 Tamia is one file of C#. It has no installer and no dependency to download.
 
@@ -12,7 +12,7 @@ Tamia is one file of C#. It has no installer and no dependency to download.
 - **Carousel.** Move the mouse over the widget to open it. It shows one module at a time. Use the arrows, the dots or the mouse wheel to change module.
 - **Default module.** Choose the module that stays visible all the time: music or calendar.
 - **Three languages.** French, English and Spanish. Change the language from the right-click menu.
-- **Three buddies.** Chipmunk, potato and great tit.
+- **Nine buddies.** Chipmunk, potato, great tit, vole, antbird (alapi), fox, Brussels Griffon, alien and Viking.
 - **Placement.** Put the widget in a screen corner, in the taskbar, or drag it anywhere.
 - **Exercise reminders.** An optional module shows reminders for physical exercises. It stays hidden until you turn exercises on.
 
@@ -42,7 +42,7 @@ Right-click the widget or its icon near the clock. The menu has these items:
 | --- | --- |
 | Buddy talks | Turns the spoken announcements on or off. |
 | What does the buddy say? | The buddy tells you everything now. |
-| Buddy | Chooses chipmunk, potato or great tit. |
+| Buddy | Chooses one of the nine buddies. |
 | Default module | Chooses the module that stays visible: music or calendar. |
 | Language | Chooses French, English or Spanish. |
 | Calendars | Adds, removes or refreshes calendars. |

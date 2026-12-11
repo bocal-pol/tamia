@@ -34,6 +34,7 @@ static class Programme
     [STAThread]
     static void Main(string[] args)
     {
+        if (args.Length >= 2 && args[0] == "--buddies") { Capture.Planche(args[1]); return; }
         if (args.Length >= 2 && args[0] == "--capture") { Capture.Executer(args[1], args.Length > 2 ? args[2] : ""); return; }
         bool premiereInstance;
         using (Mutex mutex = new Mutex(true, @"Local\WidgetBureau", out premiereInstance))
@@ -52,6 +53,34 @@ static class Programme
 // sans lancer le vrai widget ni écrire dans les réglages.
 static class Capture
 {
+    // WidgetBureau.exe --buddies <dossier> : une planche par thème, un buddy par ligne, une expression par colonne.
+    public static void Planche(string dossier)
+    {
+        Natif.SetProcessDPIAware();
+        Directory.CreateDirectory(dossier);
+        Expression[] exs = { Expression.Repos, Expression.Parle, Expression.Musique, Expression.Dort, Expression.Alerte };
+        int n = Dessin.Cles.Length, cell = 130;
+        foreach (bool clair in new bool[] { false, true })
+            using (Bitmap image = new Bitmap(cell * exs.Length, cell * n))
+            {
+                using (Graphics g = Graphics.FromImage(image))
+                {
+                    g.Clear(clair ? ColorTranslator.FromHtml("#FBFBFB") : ColorTranslator.FromHtml("#1B1B1B"));
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                    for (int i = 0; i < n; i++)
+                        for (int e = 0; e < exs.Length; e++)
+                        {
+                            Dessin.Espece = i;
+                            Dessin.Buddy(g, new RectangleF(e * cell + 17, i * cell + 17, 96, 96), exs[e], 0.7, ColorTranslator.FromHtml("#0078D4"), exs[e] == Expression.Musique, 2.0);
+                        }
+                }
+                image.Save(Path.Combine(dossier, "buddies-" + (clair ? "clair" : "sombre") + ".png"), ImageFormat.Png);
+            }
+        Environment.Exit(0);
+    }
+
     public static void Executer(string dossier, string langue)
     {
         Lang.Choisir(langue == "en" ? 1 : langue == "es" ? 2 : 0); // WidgetBureau.exe --capture <dossier> [fr|en|es]
@@ -464,11 +493,12 @@ static class Dessin
     }
 
     // Le buddy : un visage de tamia presque carré, oreilles comprises, sans fond. Sa silhouette sert de forme à la fenêtre.
-    // Le buddy choisi : 0 tamia, 1 patate, 2 mésange charbonnière. Réglage « Buddy.Espece ».
+    // Le buddy choisi : 0 tamia, 1 patate, 2 mésange charbonnière, puis les personnages (voir Cles). Réglage « Buddy.Espece ».
     public static int Espece;
 
     public static GraphicsPath Silhouette(RectangleF r)
     {
+        if (Espece >= 3) return Persos[Espece - 3].Forme(r);
         return Espece == 1 ? FormePatate(r) : Espece == 2 ? FormeMesange(r) : SilhouetteTamia(r);
     }
 
@@ -504,6 +534,7 @@ static class Dessin
     {
         if (Espece == 1) BuddyPatate(g, r, ex, t, contour, animer, hz);
         else if (Espece == 2) BuddyMesange(g, r, ex, t, contour, animer, hz);
+        else if (Espece >= 3) BuddyGenerique(g, r, ex, t, contour, animer, hz, Persos[Espece - 3]);
         else BuddyTamia(g, r, ex, t, contour, animer, hz);
     }
 
@@ -778,6 +809,433 @@ static class Dessin
             float o = animer ? (float)((t * 0.5) % 1.0) : 0.3f;
             using (SolidBrush z = new SolidBrush(Color.FromArgb((int)(240 * (1 - o)), Color.White)))
                 g.DrawString("z", PoliceZ, z, r.X + r.Width * (0.72f + 0.05f * o), r.Y + r.Height * (0.12f - 0.05f * o));
+        }
+        g.Restore(etat);
+    }
+
+    // ---------- Buddies à personnages : campagnol, alapi, renard, griffon bruxellois, extraterrestre, viking ----------
+    // Un personnage = une forme (silhouette de la fenêtre), un décor de visage dessiné avant les yeux, et des détails après (bec, mâchoire).
+    // Les yeux, la bouche, le headbang, le sommeil et l'alerte sont communs : voir BuddyGenerique.
+    public static readonly string[] Cles = { "tamia", "patate", "mesange", "campagnol", "alapi", "renard", "griffon", "alien", "viking" };
+
+    public class Perso
+    {
+        public Func<RectangleF, GraphicsPath> Forme;
+        public Action<Graphics, RectangleF> Fond;
+        public Action<Graphics, RectangleF, float> Avant;   // après le visage ; reçoit l'ouverture de la bouche (0 à 1)
+        public float Ecart = 0.20f, OeilY = 0.45f, OeilD = 0.13f, OeilH = 1f, BoucheY = 0.56f, ZX = 0.72f, ZY = 0.20f;
+        public bool Bouche = true;                           // false : le personnage dessine sa bouche lui-même (Avant)
+        public Color Encre = Color.FromArgb(40, 24, 14), Zed = Color.White, Anneau = Color.Empty;
+    }
+
+    static PointF Pt(RectangleF r, float x, float y) { return new PointF(r.X + r.Width * x, r.Y + r.Height * y); }
+
+    static PointF[] Pts(RectangleF r, float[] xy)
+    {
+        PointF[] p = new PointF[xy.Length / 2];
+        for (int i = 0; i < p.Length; i++) p[i] = Pt(r, xy[2 * i], xy[2 * i + 1]);
+        return p;
+    }
+
+    static void Poly(Graphics g, RectangleF r, Color c, params float[] xy)
+    {
+        using (SolidBrush b = new SolidBrush(c)) g.FillPolygon(b, Pts(r, xy));
+    }
+
+    static void Trace(Graphics g, RectangleF r, Color c, float epais, params float[] xy)
+    {
+        using (Pen p = new Pen(c, Math.Max(1f, epais)))
+        {
+            p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
+            g.DrawLines(p, Pts(r, xy));
+        }
+    }
+
+    static GraphicsPath Rel(RectangleF r, float x, float y, float w, float h, float rayon)
+    {
+        return Arrondi(new RectangleF(r.X + r.Width * x, r.Y + r.Height * y, r.Width * w, r.Height * h), r.Width * rayon);
+    }
+
+    static void Remp(Graphics g, GraphicsPath p, Color c) { using (SolidBrush b = new SolidBrush(c)) g.FillPath(b, p); }
+
+    static void Elp(GraphicsPath p, RectangleF r, float x, float y, float w, float h)
+    {
+        p.AddEllipse(r.X + r.Width * x, r.Y + r.Height * y, r.Width * w, r.Height * h);
+    }
+
+    // Les polygones d'une silhouette se dessinent dans le sens des aiguilles d'une montre (FillMode.Winding).
+    static void Tri(GraphicsPath p, RectangleF r, params float[] xy) { p.AddPolygon(Pts(r, xy)); }
+
+    // ----- Campagnol : tête ronde brun-gris, minuscules oreilles, grosses joues, moustaches -----
+    static readonly Color PelageCampagnol = ColorTranslator.FromHtml("#8A6A4B");
+    static readonly Color OmbreCampagnol = ColorTranslator.FromHtml("#6A4E36");
+    static readonly Color CremeCampagnol = ColorTranslator.FromHtml("#DCCBAA");
+    static readonly Color RoseCampagnol = ColorTranslator.FromHtml("#E39C97");
+
+    static GraphicsPath FormeCampagnol(RectangleF r)
+    {
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPath(Rel(r, 0.04f, 0.12f, 0.92f, 0.84f, 0.36f), false);
+        Elp(p, r, 0.07f, 0.03f, 0.25f, 0.25f);
+        Elp(p, r, 0.68f, 0.03f, 0.25f, 0.25f);
+        return p;
+    }
+
+    static void FondCampagnol(Graphics g, RectangleF r)
+    {
+        Ellipse(g, r, 0.07f, 0.03f, 0.25f, 0.25f, OmbreCampagnol);
+        Ellipse(g, r, 0.68f, 0.03f, 0.25f, 0.25f, OmbreCampagnol);
+        Ellipse(g, r, 0.12f, 0.08f, 0.15f, 0.15f, RoseCampagnol);
+        Ellipse(g, r, 0.73f, 0.08f, 0.15f, 0.15f, RoseCampagnol);
+        using (GraphicsPath tete = Rel(r, 0.04f, 0.12f, 0.92f, 0.84f, 0.36f)) Remp(g, tete, PelageCampagnol);
+        Ellipse(g, r, 0.10f, 0.50f, 0.40f, 0.42f, CremeCampagnol);
+        Ellipse(g, r, 0.50f, 0.50f, 0.40f, 0.42f, CremeCampagnol);
+        Ellipse(g, r, 0.13f, 0.56f, 0.12f, 0.07f, Color.FromArgb(110, RoseCampagnol));
+        Ellipse(g, r, 0.75f, 0.56f, 0.12f, 0.07f, Color.FromArgb(110, RoseCampagnol));
+        Ellipse(g, r, 0.44f, 0.49f, 0.12f, 0.08f, Color.FromArgb(120, 70, 70));
+        float e = Math.Max(1f, r.Width * 0.02f);
+        Trace(g, r, OmbreCampagnol, e, 0.31f, 0.56f, 0.07f, 0.51f);
+        Trace(g, r, OmbreCampagnol, e, 0.31f, 0.60f, 0.05f, 0.60f);
+        Trace(g, r, OmbreCampagnol, e, 0.31f, 0.64f, 0.08f, 0.69f);
+        Trace(g, r, OmbreCampagnol, e, 0.69f, 0.56f, 0.93f, 0.51f);
+        Trace(g, r, OmbreCampagnol, e, 0.69f, 0.60f, 0.95f, 0.60f);
+        Trace(g, r, OmbreCampagnol, e, 0.69f, 0.64f, 0.92f, 0.69f);
+    }
+
+    static Perso Campagnol()
+    {
+        Perso p = new Perso();
+        p.Forme = FormeCampagnol; p.Fond = FondCampagnol;
+        p.Ecart = 0.20f; p.OeilY = 0.40f; p.OeilD = 0.12f; p.BoucheY = 0.58f;
+        p.Encre = Color.FromArgb(34, 22, 14); p.Zed = CremeCampagnol;
+        return p;
+    }
+
+    // ----- Alapi (oiseau de la famille des fourmiliers, Thamnophilidae) : gris ardoise, bavette noire, dessous roux, cercle oculaire bleu, bec crochu -----
+    static readonly Color GrisAlapi = ColorTranslator.FromHtml("#66727F");
+    static readonly Color AileAlapi = ColorTranslator.FromHtml("#4B5561");
+    static readonly Color NoirAlapi = ColorTranslator.FromHtml("#1F2329");
+    static readonly Color RouxAlapi = ColorTranslator.FromHtml("#B5683B");
+    static readonly Color BecAlapi = ColorTranslator.FromHtml("#3B424A");
+    static readonly Color CercleAlapi = ColorTranslator.FromHtml("#8CC8E8");
+
+    static GraphicsPath FormeAlapi(RectangleF r)
+    {
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPath(Rel(r, 0.06f, 0.12f, 0.88f, 0.84f, 0.38f), false);
+        Tri(p, r, 0.34f, 0.20f, 0.40f, 0.02f, 0.48f, 0.12f, 0.58f, 0.0f, 0.64f, 0.20f);   // petite huppe
+        return p;
+    }
+
+    static void FondAlapi(Graphics g, RectangleF r)
+    {
+        using (GraphicsPath corps = FormeAlapi(r))
+        {
+            Remp(g, corps, GrisAlapi);
+            GraphicsState etat = g.Save();
+            g.SetClip(corps, CombineMode.Intersect);
+            Ellipse(g, r, -0.05f, 0.64f, 1.10f, 0.50f, RouxAlapi);
+            Ellipse(g, r, -0.12f, 0.42f, 0.30f, 0.52f, AileAlapi);
+            Ellipse(g, r, 0.82f, 0.42f, 0.30f, 0.52f, AileAlapi);
+            Ellipse(g, r, 0.04f, 0.54f, 0.07f, 0.06f, Color.White);
+            Ellipse(g, r, 0.07f, 0.68f, 0.07f, 0.06f, Color.White);
+            Ellipse(g, r, 0.89f, 0.54f, 0.07f, 0.06f, Color.White);
+            Ellipse(g, r, 0.86f, 0.68f, 0.07f, 0.06f, Color.White);
+            using (GraphicsPath bavette = Rel(r, 0.31f, 0.60f, 0.38f, 0.34f, 0.16f)) Remp(g, bavette, NoirAlapi);
+            g.Restore(etat);
+        }
+    }
+
+    static void AvantAlapi(Graphics g, RectangleF r, float o)
+    {
+        // Bec : la mandature du haut est crochue ; le bas descend quand l'oiseau parle ou chante.
+        if (o > 0.08f)
+        {
+            Poly(g, r, Color.FromArgb(120, 30, 40), 0.46f, 0.52f, 0.54f, 0.52f, 0.5f, 0.62f + 0.07f * o);
+            Poly(g, r, BecAlapi, 0.465f, 0.54f + 0.07f * o, 0.535f, 0.54f + 0.07f * o, 0.5f, 0.62f + 0.07f * o);
+        }
+        Poly(g, r, BecAlapi, 0.43f, 0.39f, 0.57f, 0.39f, 0.53f, 0.53f, 0.50f, 0.58f, 0.47f, 0.53f);
+        Poly(g, r, Color.FromArgb(70, 255, 255, 255), 0.46f, 0.41f, 0.50f, 0.41f, 0.49f, 0.47f);
+    }
+
+    static Perso Alapi()
+    {
+        Perso p = new Perso();
+        p.Forme = FormeAlapi; p.Fond = FondAlapi; p.Avant = AvantAlapi; p.Bouche = false;
+        p.Ecart = 0.21f; p.OeilY = 0.30f; p.OeilD = 0.10f; p.Anneau = CercleAlapi;
+        p.Encre = Color.Black; p.Zed = Color.White; p.ZY = 0.10f;
+        return p;
+    }
+
+    // ----- Renard : roux, oreilles pointues à bout sombre, joues et museau crème -----
+    static readonly Color PelageRenard = ColorTranslator.FromHtml("#E2702A");
+    static readonly Color CremeRenard = ColorTranslator.FromHtml("#F8EBDD");
+    static readonly Color SombreRenard = ColorTranslator.FromHtml("#3B2A24");
+
+    static GraphicsPath FormeRenard(RectangleF r)
+    {
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPath(Rel(r, 0.06f, 0.20f, 0.88f, 0.76f, 0.30f), false);
+        Tri(p, r, 0.06f, 0.34f, 0.12f, 0.0f, 0.40f, 0.22f);
+        Tri(p, r, 0.60f, 0.22f, 0.88f, 0.0f, 0.94f, 0.34f);
+        return p;
+    }
+
+    static void FondRenard(Graphics g, RectangleF r)
+    {
+        Poly(g, r, PelageRenard, 0.06f, 0.34f, 0.12f, 0.0f, 0.40f, 0.22f);
+        Poly(g, r, PelageRenard, 0.60f, 0.22f, 0.88f, 0.0f, 0.94f, 0.34f);
+        Poly(g, r, SombreRenard, 0.096f, 0.136f, 0.12f, 0.0f, 0.232f, 0.088f);
+        Poly(g, r, SombreRenard, 0.768f, 0.088f, 0.88f, 0.0f, 0.904f, 0.136f);
+        Poly(g, r, CremeRenard, 0.13f, 0.31f, 0.15f, 0.13f, 0.29f, 0.22f);
+        Poly(g, r, CremeRenard, 0.71f, 0.22f, 0.85f, 0.13f, 0.87f, 0.31f);
+        using (GraphicsPath tete = Rel(r, 0.06f, 0.20f, 0.88f, 0.76f, 0.30f))
+        {
+            Remp(g, tete, PelageRenard);
+            GraphicsState etat = g.Save();
+            g.SetClip(tete, CombineMode.Intersect);
+            Ellipse(g, r, -0.02f, 0.52f, 0.54f, 0.50f, CremeRenard);
+            Ellipse(g, r, 0.48f, 0.52f, 0.54f, 0.50f, CremeRenard);
+            Ellipse(g, r, 0.33f, 0.40f, 0.34f, 0.52f, CremeRenard);
+            g.Restore(etat);
+        }
+        Ellipse(g, r, 0.44f, 0.53f, 0.12f, 0.09f, SombreRenard);
+        Ellipse(g, r, 0.47f, 0.54f, 0.04f, 0.02f, Color.FromArgb(150, 255, 255, 255));
+    }
+
+    static Perso Renard()
+    {
+        Perso p = new Perso();
+        p.Forme = FormeRenard; p.Fond = FondRenard;
+        p.Ecart = 0.20f; p.OeilY = 0.38f; p.OeilD = 0.12f; p.BoucheY = 0.63f;
+        p.Encre = Color.FromArgb(40, 24, 18); p.Zed = CremeRenard; p.ZY = 0.14f;
+        return p;
+    }
+
+    // ----- Griffon bruxellois : poil roux broussailleux, masque noir, barbe, et ses deux canines du bas qui dépassent -----
+    static readonly Color PoilGriffon = ColorTranslator.FromHtml("#A5552B");
+    static readonly Color BarbeGriffon = ColorTranslator.FromHtml("#7B3A1F");
+    static readonly Color OreilleGriffon = ColorTranslator.FromHtml("#3A2418");
+    static readonly Color MasqueGriffon = ColorTranslator.FromHtml("#1C1410");
+
+    static GraphicsPath FormeGriffon(RectangleF r)
+    {
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPath(Rel(r, 0.08f, 0.14f, 0.84f, 0.82f, 0.30f), false);
+        Tri(p, r, 0.05f, 0.36f, 0.08f, 0.04f, 0.34f, 0.20f);
+        Tri(p, r, 0.66f, 0.20f, 0.92f, 0.04f, 0.95f, 0.36f);
+        Elp(p, r, 0.14f, 0.60f, 0.72f, 0.38f);
+        return p;
+    }
+
+    static void FondGriffon(Graphics g, RectangleF r)
+    {
+        Poly(g, r, OreilleGriffon, 0.05f, 0.36f, 0.08f, 0.04f, 0.34f, 0.20f);
+        Poly(g, r, OreilleGriffon, 0.66f, 0.20f, 0.92f, 0.04f, 0.95f, 0.36f);
+        Poly(g, r, Color.FromArgb(120, 190, 110, 90), 0.10f, 0.30f, 0.11f, 0.11f, 0.25f, 0.20f);
+        Poly(g, r, Color.FromArgb(120, 190, 110, 90), 0.75f, 0.20f, 0.89f, 0.11f, 0.90f, 0.30f);
+        using (GraphicsPath tete = Rel(r, 0.08f, 0.14f, 0.84f, 0.82f, 0.30f)) Remp(g, tete, PoilGriffon);
+        Ellipse(g, r, 0.14f, 0.52f, 0.72f, 0.46f, BarbeGriffon);
+        Ellipse(g, r, 0.18f, 0.80f, 0.14f, 0.16f, BarbeGriffon);
+        Ellipse(g, r, 0.68f, 0.80f, 0.14f, 0.16f, BarbeGriffon);
+        Ellipse(g, r, 0.30f, 0.46f, 0.40f, 0.30f, MasqueGriffon);
+        Ellipse(g, r, 0.41f, 0.46f, 0.18f, 0.10f, Color.FromArgb(10, 8, 6));
+        Ellipse(g, r, 0.46f, 0.475f, 0.06f, 0.03f, Color.FromArgb(150, 200, 200, 200));
+        Poly(g, r, OreilleGriffon, 0.16f, 0.27f, 0.40f, 0.25f, 0.41f, 0.29f, 0.17f, 0.31f);   // sourcils broussailleux
+        Poly(g, r, OreilleGriffon, 0.60f, 0.25f, 0.84f, 0.27f, 0.83f, 0.31f, 0.59f, 0.29f);
+    }
+
+    static void AvantGriffon(Graphics g, RectangleF r, float o)
+    {
+        float j = 0.07f * o;   // la mâchoire descend quand il parle
+        if (o > 0.08f) Ellipse(g, r, 0.37f, 0.64f, 0.26f, 0.03f + 0.12f * o, Color.FromArgb(140, 40, 52));
+        using (GraphicsPath levre = Rel(r, 0.33f, 0.685f + j, 0.34f, 0.075f, 0.03f)) Remp(g, levre, Color.FromArgb(96, 52, 38));
+        Poly(g, r, Color.White, 0.350f, 0.695f + j, 0.372f, 0.595f + j, 0.396f, 0.695f + j);   // canines : pointes vers le haut, devant le museau
+        Poly(g, r, Color.White, 0.604f, 0.695f + j, 0.628f, 0.595f + j, 0.650f, 0.695f + j);
+    }
+
+    static Perso Griffon()
+    {
+        Perso p = new Perso();
+        p.Forme = FormeGriffon; p.Fond = FondGriffon; p.Avant = AvantGriffon; p.Bouche = false;
+        p.Ecart = 0.22f; p.OeilY = 0.37f; p.OeilD = 0.15f;
+        p.Encre = Color.FromArgb(24, 14, 8); p.Zed = Color.FromArgb(240, 214, 190); p.ZY = 0.10f;
+        return p;
+    }
+
+    // ----- Extraterrestre : tête verte en poire, grands yeux noirs, deux antennes -----
+    static readonly Color PeauAlien = ColorTranslator.FromHtml("#7FD15B");
+    static readonly Color OmbreAlien = ColorTranslator.FromHtml("#2F7A2C");
+    static readonly Color LueurAlien = ColorTranslator.FromHtml("#FFD84D");
+
+    static GraphicsPath FormeAlien(RectangleF r)
+    {
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPath(Rel(r, 0.04f, 0.14f, 0.92f, 0.84f, 0.42f), false);
+        Tri(p, r, 0.22f, 0.10f, 0.26f, 0.10f, 0.36f, 0.22f, 0.30f, 0.22f);
+        Tri(p, r, 0.74f, 0.10f, 0.78f, 0.10f, 0.70f, 0.22f, 0.64f, 0.22f);
+        Elp(p, r, 0.15f, 0.0f, 0.14f, 0.14f);
+        Elp(p, r, 0.71f, 0.0f, 0.14f, 0.14f);
+        return p;
+    }
+
+    static void FondAlien(Graphics g, RectangleF r)
+    {
+        float e = Math.Max(1.5f, r.Width * 0.035f);
+        Trace(g, r, OmbreAlien, e, 0.31f, 0.21f, 0.22f, 0.09f);
+        Trace(g, r, OmbreAlien, e, 0.69f, 0.21f, 0.78f, 0.09f);
+        Ellipse(g, r, 0.15f, 0.0f, 0.14f, 0.14f, LueurAlien);
+        Ellipse(g, r, 0.71f, 0.0f, 0.14f, 0.14f, LueurAlien);
+        using (GraphicsPath tete = Rel(r, 0.04f, 0.14f, 0.92f, 0.84f, 0.42f))
+        {
+            Remp(g, tete, PeauAlien);
+            GraphicsState etat = g.Save();
+            g.SetClip(tete, CombineMode.Intersect);
+            Ellipse(g, r, 0.20f, 0.60f, 0.90f, 0.60f, Color.FromArgb(55, OmbreAlien));
+            g.Restore(etat);
+        }
+        Ellipse(g, r, 0.18f, 0.19f, 0.34f, 0.10f, Color.FromArgb(80, 255, 255, 255));
+        Ellipse(g, r, 0.45f, 0.205f, 0.03f, 0.025f, OmbreAlien);
+        Ellipse(g, r, 0.52f, 0.205f, 0.03f, 0.025f, OmbreAlien);
+        Ellipse(g, r, 0.46f, 0.56f, 0.025f, 0.03f, OmbreAlien);
+        Ellipse(g, r, 0.515f, 0.56f, 0.025f, 0.03f, OmbreAlien);
+    }
+
+    static Perso Alien()
+    {
+        Perso p = new Perso();
+        p.Forme = FormeAlien; p.Fond = FondAlien;
+        p.Ecart = 0.21f; p.OeilY = 0.42f; p.OeilD = 0.20f; p.OeilH = 1.3f; p.BoucheY = 0.64f;
+        p.Encre = Color.FromArgb(8, 16, 12); p.Zed = Color.White; p.ZY = 0.16f;
+        return p;
+    }
+
+    // ----- Viking : casque à cornes, grande barbe blonde tressée, nez rosé -----
+    static readonly Color PeauViking = ColorTranslator.FromHtml("#F1C9A0");
+    static readonly Color BarbeViking = ColorTranslator.FromHtml("#D9962E");
+    static readonly Color MoustacheViking = ColorTranslator.FromHtml("#E9B04A");
+    static readonly Color CasqueViking = ColorTranslator.FromHtml("#9AA3AD");
+    static readonly Color BordCasque = ColorTranslator.FromHtml("#69727C");
+    static readonly Color CorneViking = ColorTranslator.FromHtml("#F3E9D2");
+
+    static GraphicsPath FormeViking(RectangleF r)
+    {
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPath(Rel(r, 0.10f, 0.16f, 0.80f, 0.80f, 0.30f), false);
+        Tri(p, r, 0.12f, 0.36f, 0.03f, 0.28f, 0.0f, 0.02f, 0.13f, 0.14f, 0.22f, 0.26f);
+        Tri(p, r, 0.78f, 0.26f, 0.87f, 0.14f, 1.0f, 0.02f, 0.97f, 0.28f, 0.88f, 0.36f);
+        return p;
+    }
+
+    static void FondViking(Graphics g, RectangleF r)
+    {
+        Poly(g, r, CorneViking, 0.12f, 0.36f, 0.03f, 0.28f, 0.0f, 0.02f, 0.13f, 0.14f, 0.22f, 0.26f);
+        Poly(g, r, CorneViking, 0.78f, 0.26f, 0.87f, 0.14f, 1.0f, 0.02f, 0.97f, 0.28f, 0.88f, 0.36f);
+        Trace(g, r, Color.FromArgb(120, 160, 130, 90), Math.Max(1f, r.Width * 0.02f), 0.06f, 0.26f, 0.03f, 0.08f);
+        Trace(g, r, Color.FromArgb(120, 160, 130, 90), Math.Max(1f, r.Width * 0.02f), 0.94f, 0.26f, 0.97f, 0.08f);
+        using (GraphicsPath tete = Rel(r, 0.10f, 0.16f, 0.80f, 0.80f, 0.30f))
+        {
+            Remp(g, tete, PeauViking);
+            GraphicsState etat = g.Save();
+            g.SetClip(tete, CombineMode.Intersect);
+            Ellipse(g, r, 0.04f, 0.50f, 0.92f, 0.56f, BarbeViking);
+            g.Restore(etat);
+        }
+        Ellipse(g, r, 0.22f, 0.52f, 0.30f, 0.14f, MoustacheViking);
+        Ellipse(g, r, 0.48f, 0.52f, 0.30f, 0.14f, MoustacheViking);
+        Ellipse(g, r, 0.16f, 0.80f, 0.12f, 0.17f, BarbeViking);          // tresses
+        Ellipse(g, r, 0.72f, 0.80f, 0.12f, 0.17f, BarbeViking);
+        Ellipse(g, r, 0.17f, 0.86f, 0.10f, 0.03f, Color.FromArgb(150, 120, 70, 20));
+        Ellipse(g, r, 0.73f, 0.86f, 0.10f, 0.03f, Color.FromArgb(150, 120, 70, 20));
+        using (GraphicsPath casque = Rel(r, 0.08f, 0.12f, 0.84f, 0.26f, 0.28f)) Remp(g, casque, CasqueViking);
+        using (GraphicsPath bord = Rel(r, 0.08f, 0.31f, 0.84f, 0.07f, 0.03f)) Remp(g, bord, BordCasque);
+        using (GraphicsPath nasal = Rel(r, 0.47f, 0.31f, 0.06f, 0.20f, 0.02f)) Remp(g, nasal, BordCasque);
+        Ellipse(g, r, 0.16f, 0.325f, 0.03f, 0.03f, CorneViking);        // rivets
+        Ellipse(g, r, 0.81f, 0.325f, 0.03f, 0.03f, CorneViking);
+        Ellipse(g, r, 0.455f, 0.49f, 0.09f, 0.08f, Color.FromArgb(229, 154, 126));
+        Ellipse(g, r, 0.16f, 0.46f, 0.11f, 0.06f, Color.FromArgb(90, 229, 130, 110));
+        Ellipse(g, r, 0.73f, 0.46f, 0.11f, 0.06f, Color.FromArgb(90, 229, 130, 110));
+    }
+
+    static Perso Viking()
+    {
+        Perso p = new Perso();
+        p.Forme = FormeViking; p.Fond = FondViking;
+        p.Ecart = 0.19f; p.OeilY = 0.455f; p.OeilD = 0.10f; p.BoucheY = 0.62f;
+        p.Encre = Color.FromArgb(46, 28, 14); p.Zed = Color.White; p.ZY = 0.10f;
+        return p;
+    }
+
+    static Perso[] persos;
+    static Perso[] Persos
+    {
+        get
+        {
+            if (persos == null) persos = new Perso[] { Campagnol(), Alapi(), Renard(), Griffon(), Alien(), Viking() };
+            return persos;
+        }
+    }
+
+    // Le visage commun : liseré de la couleur du contour, décor du personnage, yeux, bouche, détails, sommeil.
+    static void BuddyGenerique(Graphics g, RectangleF r, Expression ex, double t, Color contour, bool animer, double hz, Perso p)
+    {
+        GraphicsState etat = g.Save();
+        using (Matrix mv = Mouvement(r, ex, t, animer, hz)) g.MultiplyTransform(mv);
+        using (GraphicsPath sil = p.Forme(r)) Remp(g, sil, contour);
+        float cx = r.X + r.Width / 2, cy = r.Y + r.Height * 0.52f;
+        g.TranslateTransform(cx, cy);
+        g.ScaleTransform(0.92f, 0.92f);
+        g.TranslateTransform(-cx, -cy);
+        p.Fond(g, r);
+
+        bool ferme = ex == Expression.Dort || (animer && (t % 4.0) > 3.85);
+        for (int i = 0; i < 2; i++)
+        {
+            float x = i == 0 ? 0.5f - p.Ecart : 0.5f + p.Ecart, d = p.OeilD * (ex == Expression.Alerte ? 1.12f : 1f), h = d * p.OeilH;
+            if (ex == Expression.Musique && !ferme)
+            {
+                // yeux serrés en chevrons « > < » pendant le headbang
+                using (Pen s = new Pen(p.Encre, Math.Max(1.5f, r.Width * 0.045f)))
+                {
+                    s.StartCap = LineCap.Round; s.EndCap = LineCap.Round; s.LineJoin = LineJoin.Round;
+                    float sens = i == 0 ? 1f : -1f, ex0 = x - sens * 0.05f, ex1 = x + sens * 0.04f;
+                    g.DrawLines(s, new PointF[] { Pt(r, ex0, p.OeilY - 0.05f), Pt(r, ex1, p.OeilY), Pt(r, ex0, p.OeilY + 0.05f) });
+                }
+            }
+            else if (ferme)
+                using (Pen s = new Pen(p.Encre, Math.Max(1.5f, r.Width * 0.04f)))
+                {
+                    s.StartCap = LineCap.Round; s.EndCap = LineCap.Round;
+                    g.DrawArc(s, r.X + r.Width * (x - 0.065f), r.Y + r.Height * (p.OeilY + (ex == Expression.Dort ? -0.02f : -0.01f)), r.Width * 0.13f, r.Height * 0.09f, ex == Expression.Dort ? 0 : 180, 180);
+                }
+            else
+            {
+                if (p.Anneau.A > 0) Ellipse(g, r, x - d * 0.85f, p.OeilY - h * 0.85f, d * 1.7f, h * 1.7f, p.Anneau);
+                Ellipse(g, r, x - d / 2, p.OeilY - h / 2, d, h, p.Encre);
+                Ellipse(g, r, x - d / 2 + d * 0.22f, p.OeilY - h / 2 + h * 0.12f, d * 0.38f, d * 0.38f, Color.White);
+            }
+        }
+
+        // Bouche : sourire au repos, ronde pendant le sommeil, ouverte quand il parle ou chante.
+        float ouverte = ex == Expression.Parle ? (animer ? (float)Math.Abs(Math.Sin(t * 12)) : 0.6f)
+            : ex == Expression.Musique && animer ? (float)Math.Pow((1 - Math.Cos(2 * Math.PI * hz * t)) / 2, 2) : 0f;
+        if (p.Bouche)
+        {
+            if (ex == Expression.Dort) Ellipse(g, r, 0.47f, p.BoucheY + 0.07f, 0.06f, 0.05f, p.Encre);
+            else if (ouverte > 0.08f) Ellipse(g, r, 0.43f, p.BoucheY + 0.05f, 0.14f, 0.03f + 0.10f * ouverte, p.Encre);
+            else
+                using (Pen s = new Pen(p.Encre, Math.Max(1.2f, r.Width * 0.035f)))
+                {
+                    s.StartCap = LineCap.Round; s.EndCap = LineCap.Round;
+                    g.DrawArc(s, r.X + r.Width * 0.42f, r.Y + r.Height * p.BoucheY, r.Width * 0.16f, r.Height * 0.10f, 15, 150);
+                }
+        }
+        if (p.Avant != null) p.Avant(g, r, ex == Expression.Dort ? 0f : ouverte);
+        if (ex == Expression.Dort)
+        {
+            float o = animer ? (float)((t * 0.5) % 1.0) : 0.3f;
+            using (SolidBrush z = new SolidBrush(Color.FromArgb((int)(240 * (1 - o)), p.Zed)))
+                g.DrawString("z", PoliceZ, z, r.X + r.Width * (p.ZX + 0.05f * o), r.Y + r.Height * (p.ZY - 0.05f * o));
         }
         g.Restore(etat);
     }
@@ -3556,7 +4014,7 @@ class Appli : ApplicationContext
         agenda.Agendas = Coffre.Charger();
         Lang.Choisir(reglages.Entier("Langue", 0));
         string espece = reglages.Texte("Buddy.Espece", "tamia");
-        Dessin.Espece = espece == "patate" ? 1 : espece == "mesange" ? 2 : 0;
+        Dessin.Espece = Math.Max(0, Array.IndexOf(Dessin.Cles, espece));
         tibias = new Tibias(reglages);
         widget = new Widget(echelle, reglages, musique, agenda, tibias);
         IntPtr creerHandle = widget.Handle; // nécessaire pour recevoir les résultats en arrière-plan
@@ -3782,7 +4240,7 @@ class Appli : ApplicationContext
 
     void ChoisirBuddy(int espece)
     {
-        reglages.Definir("Buddy.Espece", espece == 1 ? "patate" : espece == 2 ? "mesange" : "tamia");
+        reglages.Definir("Buddy.Espece", Dessin.Cles[espece]);
         Dessin.Espece = espece;
         cleIcone = null;
         MajIcone();
@@ -3829,7 +4287,10 @@ class Appli : ApplicationContext
         menu.Items.Add(miParle);
         menu.Items.Add(Element(Lang.T("Que dit le buddy ?", "What does the buddy say?", "¿Qué dice el buddy?"), delegate { widget.Reciter(); }));
         ToolStripMenuItem miBuddy = Element("Buddy", null);
-        string[] especes = { Lang.T("Tamia", "Chipmunk", "Ardilla listada"), Lang.T("Patate", "Potato", "Patata"), Lang.T("Mésange charbonnière", "Great tit", "Carbonero común") };
+        string[] especes = {
+            Lang.T("Tamia", "Chipmunk", "Ardilla listada"), Lang.T("Patate", "Potato", "Patata"), Lang.T("Mésange charbonnière", "Great tit", "Carbonero común"),
+            Lang.T("Campagnol", "Vole", "Topillo"), Lang.T("Alapi", "Antbird", "Hormiguero"), Lang.T("Renard", "Fox", "Zorro"),
+            Lang.T("Griffon bruxellois", "Brussels Griffon", "Grifón de Bruselas"), Lang.T("Extraterrestre", "Alien", "Extraterrestre"), Lang.T("Viking", "Viking", "Vikingo") };
         for (int i = 0; i < especes.Length; i++)
         {
             int choix = i;
