@@ -2,7 +2,7 @@
 // Un seul widget pour la musique (Spotify), l'agenda (Google) et les rappels « tibias ».
 // Replié, il tient dans une petite pilule dans un coin de l'écran ; il se déplie au survol.
 // Replié, il affiche en permanence le module par défaut (musique ou prochain événement de l'agenda). Déplié, la bulle
-// montre un module à la fois, comme un carrousel : flèches, points ou molette passent de l'un à l'autre. Les rappels
+// montre un module à la fois, comme un carrousel : flèches, icônes, touches F1 à F6 ou molette passent de l'un à l'autre. Les rappels
 // tibias apparaissent d'eux-mêmes à l'heure d'un exercice (et forment une page du carrousel s'ils sont activés).
 //
 // Compilation, dans PowerShell, depuis le dossier de ce fichier (csc.exe est fourni avec Windows) :
@@ -172,6 +172,8 @@ static class Natif
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modificateurs, uint touche);
+    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     [StructLayout(LayoutKind.Sequential)] public struct PointN { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] public struct TailleN { public int W, H; }
     [StructLayout(LayoutKind.Sequential, Pack = 1)] public struct Melange { public byte Op, Drapeaux, Alpha, Format; }
@@ -3239,7 +3241,38 @@ class Widget : Form
             m.Result = new IntPtr(3); // MA_NOACTIVATE
             return;
         }
+        if (m.Msg == 0x0312) // WM_HOTKEY : F1 à F6 sautent directement à une page du carrousel
+        {
+            int i = m.WParam.ToInt32() - 1;
+            List<Module> l = Pages();
+            if (deplie && !tibias.EnAttente && parole.Courant == null && i >= 0 && i < l.Count)
+            {
+                Page = l[i];
+                choixPause = false;
+                Rafraichir();
+            }
+            return;
+        }
         base.WndProc(ref m);
+    }
+
+    // F1 à F6 ne sont captées que pendant que le widget est déplié ; au repli, les autres applications les retrouvent.
+    bool raccourcisActifs;
+    void ReglerRaccourcis(bool actifs)
+    {
+        if (actifs == raccourcisActifs || !IsHandleCreated) return;
+        raccourcisActifs = actifs;
+        for (int i = 0; i < 6; i++)
+        {
+            if (actifs) Natif.RegisterHotKey(Handle, i + 1, 0, (uint)(0x70 + i)); // un échec (touche déjà prise) est ignoré
+            else Natif.UnregisterHotKey(Handle, i + 1);
+        }
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        ReglerRaccourcis(false);
+        base.OnHandleDestroyed(e);
     }
 
     // ---------- État ----------
@@ -3505,7 +3538,7 @@ class Widget : Form
         List<Module> l = Pages();
         if (!l.Contains(Page)) Page = Defaut;
         if (l.Count < 2) return ContenuPage(g, y);
-        int hn = Px(28), h = ContenuPage(null, 0);
+        int hn = Px(38), h = ContenuPage(null, 0);
         if (g == null) return y + h + hn;
         bool bas = d != null && d.Bas;
         ContenuPage(g, bas ? y : y + hn);
@@ -3519,14 +3552,72 @@ class Widget : Form
         Chevron(g, new Rectangle(x0, y, bt, hn), -1, "c-prec");
         Chevron(g, new Rectangle(x0 + w - bt, y, bt, hn), 1, "c-suiv");
         Txt(g, NomModule(Page), fGras, new Rectangle(x0 + bt, y + Px(1), w - 2 * bt, Px(18)), couleurs.Texte, Centre);
-        int dot = Px(5), ecart = Px(6), total = l.Count * dot + (l.Count - 1) * ecart, sx = Px(Largeur) / 2 - total / 2;
+        int ic = Px(14), ecart = Px(10), total = l.Count * ic + (l.Count - 1) * ecart, sx = Px(Largeur) / 2 - total / 2;
         for (int i = 0; i < l.Count; i++)
         {
             Module m = l[i];
-            Rectangle r = new Rectangle(sx + i * (dot + ecart), y + Px(21), dot, dot);
-            using (SolidBrush b = new SolidBrush(m == Page ? couleurs.Texte : couleurs.Bordure)) g.FillEllipse(b, r);
-            AjouterZone(new Rectangle(r.X - Px(3), y + Px(16), dot + Px(6), hn - Px(16)), "c-p" + i, () => { Page = m; choixPause = false; Rafraichir(); }, NomModule(m));
+            string id = "c-p" + i;
+            Rectangle r = new Rectangle(sx + i * (ic + ecart), y + Px(20), ic, ic);
+            Rectangle zone = new Rectangle(r.X - Px(4), y + Px(18), ic + Px(8), ic + Px(4));
+            if (zoneSurvolee == id) Dessin.Remplir(g, zone, Px(5), couleurs.Surligne);
+            PictoModule(g, m, r, m == Page ? couleurs.Texte : couleurs.Discret);
+            AjouterZone(zone, id, () => { Page = m; choixPause = false; Rafraichir(); }, NomModule(m) + " (F" + (i + 1) + ")");
         }
+    }
+
+    // Petits pictos au trait, de la même famille que les chevrons : un par module du carrousel.
+    void PictoModule(Graphics g, Module m, Rectangle r, Color c)
+    {
+        float x = r.X, y = r.Y, s = r.Width, e = Math.Max(1.2f, Px(1.3));
+        SmoothingMode ancien = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (Pen p = new Pen(c, e))
+        using (SolidBrush b = new SolidBrush(c))
+        {
+            p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
+            switch (m)
+            {
+                case Module.Musique: // croche
+                    g.FillEllipse(b, x + s * 0.12f, y + s * 0.66f, s * 0.36f, s * 0.28f);
+                    g.DrawLine(p, x + s * 0.45f, y + s * 0.78f, x + s * 0.45f, y + s * 0.1f);
+                    g.DrawLine(p, x + s * 0.45f, y + s * 0.1f, x + s * 0.85f, y + s * 0.3f);
+                    break;
+                case Module.Agenda: // calendrier
+                    g.DrawRectangle(p, x + s * 0.08f, y + s * 0.18f, s * 0.84f, s * 0.74f);
+                    g.DrawLine(p, x + s * 0.08f, y + s * 0.42f, x + s * 0.92f, y + s * 0.42f);
+                    g.DrawLine(p, x + s * 0.3f, y + s * 0.05f, x + s * 0.3f, y + s * 0.28f);
+                    g.DrawLine(p, x + s * 0.7f, y + s * 0.05f, x + s * 0.7f, y + s * 0.28f);
+                    break;
+                case Module.Meteo: // soleil
+                    g.DrawEllipse(p, x + s * 0.28f, y + s * 0.28f, s * 0.44f, s * 0.44f);
+                    for (int a = 0; a < 8; a++)
+                    {
+                        double t = a * Math.PI / 4;
+                        float cx = x + s / 2, cy = y + s / 2;
+                        g.DrawLine(p, cx + (float)Math.Cos(t) * s * 0.34f, cy + (float)Math.Sin(t) * s * 0.34f, cx + (float)Math.Cos(t) * s * 0.48f, cy + (float)Math.Sin(t) * s * 0.48f);
+                    }
+                    break;
+                case Module.Minuteur: // minuteur : cadran, aiguille, bouton
+                    g.DrawEllipse(p, x + s * 0.12f, y + s * 0.22f, s * 0.76f, s * 0.76f);
+                    g.DrawLine(p, x + s / 2, y + s * 0.6f, x + s / 2, y + s * 0.38f);
+                    g.DrawLine(p, x + s * 0.4f, y + s * 0.08f, x + s * 0.6f, y + s * 0.08f);
+                    break;
+                case Module.Notes: // feuille et lignes
+                    g.DrawRectangle(p, x + s * 0.18f, y + s * 0.06f, s * 0.64f, s * 0.88f);
+                    g.DrawLine(p, x + s * 0.32f, y + s * 0.32f, x + s * 0.68f, y + s * 0.32f);
+                    g.DrawLine(p, x + s * 0.32f, y + s * 0.5f, x + s * 0.68f, y + s * 0.5f);
+                    g.DrawLine(p, x + s * 0.32f, y + s * 0.68f, x + s * 0.55f, y + s * 0.68f);
+                    break;
+                default: // tibias : un os en diagonale
+                    g.DrawLine(p, x + s * 0.28f, y + s * 0.72f, x + s * 0.72f, y + s * 0.28f);
+                    g.FillEllipse(b, x + s * 0.06f, y + s * 0.62f, s * 0.24f, s * 0.24f);
+                    g.FillEllipse(b, x + s * 0.22f, y + s * 0.78f, s * 0.2f, s * 0.2f);
+                    g.FillEllipse(b, x + s * 0.7f, y + s * 0.14f, s * 0.24f, s * 0.24f);
+                    g.FillEllipse(b, x + s * 0.58f, y + s * 0.02f, s * 0.2f, s * 0.2f);
+                    break;
+            }
+        }
+        g.SmoothingMode = ancien;
     }
 
     void Chevron(Graphics g, Rectangle r, int sens, string id)
@@ -3674,6 +3765,7 @@ class Widget : Form
         if (tibias.ForceDeplie) voulu = true;
         if (voulu == deplie) { if (parle) Rafraichir(); return; }
         deplie = voulu;
+        ReglerRaccourcis(deplie);
         if (deplie) Page = Defaut; // chaque dépliage repart du module par défaut
         if (!deplie)
         {
@@ -4387,6 +4479,7 @@ class Widget : Form
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
+        if (!Visible) ReglerRaccourcis(false);
         if (!Visible && carnet != null && carnet.Visible) { EnregistrerNotes(); carnet.Hide(); }
     }
 
