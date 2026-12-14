@@ -78,6 +78,10 @@ Right-click the widget or its icon near the clock. The menu has these items:
 | Screen corner | Chooses the corner, or the taskbar. |
 | Quit | Closes the widget. |
 
+### Move between modules
+
+When the widget is open, it shows one module at a time. Click an icon, use the arrows or the mouse wheel to change module. You can also press F1 to F6: F1 is music, F2 calendar, F3 weather, F4 timer, F5 notes, F6 leg exercises (when they are on). These keys work only while the widget is open. When it closes, other programs get their F keys back.
+
 ### Add your calendar
 
 1. Open Google Calendar on the web.
